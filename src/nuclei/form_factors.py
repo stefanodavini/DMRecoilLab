@@ -252,8 +252,7 @@ class HelmFormFactor(FormFactor):
     Astroparticle Physics 6, 87.
     """
     def __init__(self, nucleus: Nucleus):
-        self.A = nucleus.A
-        self.c_fm = 1.23 * self.A**(1/3) - 0.6
+        self.c_fm = nucleus.fermi_half_density_radius_fm
         self.s_fm = 0.9
         self.R1_fm = self.R1
 
@@ -273,16 +272,16 @@ class HelmFormFactor(FormFactor):
 
         Notes
         -----
-        The normalization satisfies
-        F(0) = 1.
+        The normalization satisfies F(0) = 1.
+        Signed inputs are interpreted through their magnitude |q|.
 
         The implementation uses the
         Lewin-Smith parameterization.
         """
         q = np.asarray(q)
 
-        qR1 = convert_qr_to_dimensionless(q * self.R1_fm)
-        qs2 = convert_qr_to_dimensionless(q * self.s_fm) ** 2
+        qR1 = convert_qr_to_dimensionless(np.abs(q) * self.R1_fm)
+        qs2 = convert_qr_to_dimensionless(np.abs(q) * self.s_fm) ** 2
 
         F = np.ones_like(qR1)
         mask = qR1 != 0
@@ -308,28 +307,29 @@ class HelmFormFactor(FormFactor):
 
 
 class KleinNystrandFormFactor(FormFactor):
-    """Klein-Nystrand nuclear form factor, arXiv:2405.05728v2, Eq. (12).
+    """
+    Klein-Nystrand nuclear form factor, arXiv:2405.05728v2, Eq. (12).
 
     F(q) = 3 j1(x)/x / (1 + y**2),
-    x = |q| R1/(hbar*c), y = |q| a_k/(hbar*c).
+    x = |q| R1 / (hbar*c), y = |q| a_k / (hbar*c).
 
-    The radius R1 is the SAME rn used in Eq. (11) and HelmFormFactor:
+    The radius R1 is the same used in HelmFormFactor:
     R1**2 = c**2 + 7*pi**2*a**2/3 - 5*s**2,
-    c = 1.23*A**(1/3) - 0.60 fm, a = 0.52 fm, s = 0.9 fm.
-    The KN range parameter is a_k = 0.7 fm. Other KN radius conventions
-    are not used here: this class implements the cited equation specifically.
+    c is the Fermi half-density radius in fm.
+    a = 0.52 fm, s = 0.9 fm.
+    The KN range parameter is a_k = 0.7 fm.
+    Other KN radius conventions are not used here:
+    this class implements the cited equation specifically.
 
     Parameters
     ----------
     nucleus : Nucleus
-        Target nucleus. Its mass number determines the radius.
+        Target nucleus.
 
     Notes
     -----
-    q is momentum in eV, NOT q squared; the paper's F(q**2) notation
-    describes a dependence on the momentum-transfer invariant. Lengths are
-    stored in fm and converted with the same helper as HelmFormFactor.
-    F returns the amplitude; inherited response(q) returns F(q)**2.
+    F returns the amplitude;
+    inherited response(q) returns F(q)**2.
 
     References
     ----------
@@ -338,16 +338,28 @@ class KleinNystrandFormFactor(FormFactor):
     """
 
     def __init__(self, nucleus: Nucleus):
-        self.A = nucleus.A
-        self.c_fm = 1.23 * self.A**(1/3) - 0.6
+        self.c_fm = nucleus.fermi_half_density_radius_fm
         self.s_fm = 0.9
         self.a_k_fm = 0.7
         self.R1_fm = self.R1
 
     def F(self, q: NDArray) -> NDArray:
-        """Return the dimensionless KN amplitude, with F(0) = 1.
+        """
+        Klein Nystrand form Factor F(q).
 
-        Accepts a scalar or arbitrary-shaped array of momenta in eV.
+        Parameters
+        ----------
+        q : ndarray
+            Momentum transfer in eV.
+
+        Returns
+        -------
+        ndarray
+            KN form factor F(q).
+
+        Notes
+        -----
+        The normalization satisfies F(0) = 1.
         Signed inputs are interpreted through their magnitude |q|.
         """
         q = np.asarray(q, dtype=float)
@@ -373,7 +385,8 @@ class KleinNystrandFormFactor(FormFactor):
 
 
 class SymmetrizedFermiFormFactor(FormFactor):
-    """Symmetrized Fermi nuclear form factor, arXiv:2405.05728v2, Eq. (13).
+    """
+    Symmetrized Fermi nuclear form factor, arXiv:2405.05728v2, Eq. (13).
 
     Define x = |q| c/(hbar*c_light), y = pi*|q| a/(hbar*c_light),
     and k = pi*a/c. The paper's formula is
@@ -381,18 +394,18 @@ class SymmetrizedFermiFormFactor(FormFactor):
         F(q) = (3/x) * [sin(x)/x**2 * y/tanh(y) - cos(x)/x]
                * y/sinh(y) / (1 + k**2),
 
-    with c = 1.23*A**(1/3) - 0.60 fm and a = 0.52 fm.
-    Here c_fm is a nuclear length, not the speed of light.
+    where c is the Fermi half-density radius in fm and a = 0.52 fm.
+    Here c is a nuclear length, not the speed of light.
 
     Parameters
     ----------
     nucleus : Nucleus
-        Target nucleus. Its mass number determines c_fm.
+        Target nucleus.
 
     Notes
     -----
-    q is momentum in eV, NOT q squared. F returns the amplitude;
-    inherited response(q) returns F(q)**2, just as for HelmFormFactor.
+    F returns the amplitude;
+    inherited response(q) returns F(q)**2.
 
     Direct evaluation of Eq. (13) subtracts nearly equal terms at q=0.
     This class uses the algebraically equivalent expression
@@ -412,15 +425,14 @@ class SymmetrizedFermiFormFactor(FormFactor):
     """
 
     def __init__(self, nucleus: Nucleus):
-        self.A = nucleus.A
-        self.c_fm = 1.23 * self.A**(1/3) - 0.6
+        self.c_fm = nucleus.fermi_half_density_radius_fm
         self.a_fm = 0.52
-        if self.c_fm <= 0:
-            raise ValueError("The SF half-density radius c_fm must be positive.")
 
     @staticmethod
     def _j1_over_x(x: NDArray) -> NDArray:
-        """Stable j1(x)/x, including the limit 1/3 at x=0."""
+        """
+        Stable j1(x)/x, including the limit 1/3 at x=0.
+        """
         result = np.empty_like(x, dtype=float)
         small = np.abs(x) < 0.1
         z = x[small]**2
@@ -456,9 +468,22 @@ class SymmetrizedFermiFormFactor(FormFactor):
         return result
 
     def F(self, q: NDArray) -> NDArray:
-        """Return the dimensionless SF amplitude, with F(0) = 1.
+        """
+        Symmetrized Fermi Form Factor
 
-        Accepts a scalar or arbitrary-shaped array of momenta in eV.
+        Parameters
+        ----------
+        q : ndarray
+            Momentum transfer in eV.
+
+        Returns
+        -------
+        ndarray
+            SF form factor F(q).
+
+        Notes
+        -----
+        The normalization satisfies F(0) = 1.
         Signed inputs are interpreted through their magnitude |q|.
         """
         q = np.asarray(q, dtype=float)
