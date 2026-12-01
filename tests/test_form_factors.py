@@ -38,10 +38,8 @@ def test_form_factor_helm_R1_Fermi_half_density():
                       helm.c_fm, atol=1e-14, rtol=1e-14)
 
 def test_form_factor_helm_negative_R1_square_raise():
-    helm = HelmFormFactor(nucleus=Xe131, s_fm=10.0)
-
     with pytest.raises(ValueError, match="R1"):
-        _ = helm.R1_fm
+        HelmFormFactor(nucleus=Xe131, s_fm=10.0)
 
 def test_form_factor_helm_R1_approx():
     """
@@ -88,6 +86,11 @@ def test_response_helm_bounded():
     q = np.logspace(1, 8)
     absF = abs(helm.F(q))
     assert np.all(absF <= 1)
+
+def test_form_factor_helm_symmetry():
+    helm = _initialize_helm_xenon()
+    q = np.logspace(3, 9, 10)
+    assert np.array_equiv(helm.F(q=q), helm.F(q=-1*q))
 
 def test_helm_large_q_suppression():
     helm = _initialize_helm_xenon()
@@ -218,7 +221,7 @@ def test_form_factor_kleyn_nystrand_symmetry():
 #------------------
 
 def test_form_factor_symm_fermi_response():
-    sfff = KleinNystrandFormFactor(nucleus=Xe131)
+    sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)
     q = np.logspace(1, 8, 10)
     q[0] = 0
     F = sfff.F(q=q)
@@ -247,3 +250,7 @@ def test_form_factor_symm_fermi_symmetry():
     sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)
     q = np.logspace(3, 8, 10)
     assert np.array_equiv(sfff.F(q=q), sfff.F(q=-1*q))
+
+def test_form_factor_symm_fermi_overflow_protection():
+    sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)
+    assert np.isfinite(sfff.F(np.logspace(1e-3, 12))).all()

@@ -23,14 +23,16 @@ TabulatedFormFactor
 
 HelmFormFactor
     Standard Helm parameterization based on a
-    unifrom spherical nuclear density profile
+    uniform spherical nuclear density profile
     convolved with a Gaussian surface thickness.
 
 KleinNystrandFormFactor
-    Eq. (12) of arXiv:2405.05728v2, using the Lewin-Smith effective radius.
+    Klein-Nystrand parametrization,
+    using the Lewin-Smith effective radius.
 
 SymmetrizedFermiFormFactor
-    Eq. (13) of arXiv:2405.05728v2, with stable zero-momentum evaluation.
+    Symmetrized Fermi distribution,
+    with stable zero-momentum evaluation.
 
 Notes
 -----
@@ -41,9 +43,24 @@ the module.
 References
 ----------
 Lewin, J. D. and Smith, P. F.
-'Review of mathematics, numerical factors, and
-corrections for dark matter experiments',
+"Review of mathematics, numerical factors, and
+corrections for dark matter experiments",
 Astroparticle Physics 6 (1996) 87-112.
+
+Klein, S. R. and Nystrand, J. A.
+"Exclusive vector meson production in relativistic heavy ion collisions"
+Physical Review C 60, 014903 (1999).
+
+Sprung, D. W. L. and Martorell, J.
+"On the form factor of the symmetrized Fermi density"
+Journal of Physics A: Mathematical and General 30 (1997) 6525.
+
+The Helm, KN, and SF form factor parametrizations
+for dark matter direct searches can be all found in Eqs. (11-13) of
+Ge, S.-F. and Titov, O.,
+"Incoherent fermionic dark matter absorption
+with nucleon Fermi motion",
+arXiv:2405.05728.
 """
 
 from src.nuclei.base_nuclear_response import NuclearResponse
@@ -261,6 +278,13 @@ class EffectiveRadiusFormFactor(FormFactor):
         Gaussian surface thickness in fm.
         Default is 0.9 fm.
 
+    Raises
+    ------
+    ValueError
+        If a_fm or s_fm are unphysical.
+        If the supplied parameters lead to a negative
+        value of R1².
+
     Notes
     -----
     This class is intended as a common base for
@@ -280,6 +304,8 @@ class EffectiveRadiusFormFactor(FormFactor):
         if not np.isfinite(s_fm) or s_fm < 0:
             raise ValueError("Unphysical s_fm")
         self.s_fm = s_fm
+
+        _ = self.R1_fm
 
     @property
     def R1_fm(self) -> float:
@@ -373,7 +399,7 @@ class HelmFormFactor(EffectiveRadiusFormFactor):
 
 class KleinNystrandFormFactor(EffectiveRadiusFormFactor):
     """
-    Klein-Nystrand nuclear form factor, arXiv:2405.05728v2, Eq. (12).
+    Klein-Nystrand nuclear form factor.
 
     F(q) = 3 j1(x)/x / (1 + y**2),
     x = |q| R1 / (hbar*c), y = |q| a_k / (hbar*c).
@@ -401,8 +427,11 @@ class KleinNystrandFormFactor(EffectiveRadiusFormFactor):
 
     References
     ----------
-    S.-F. Ge and O. Titov, "Incoherent fermionic dark matter absorption
-    with nucleon Fermi motion", arXiv:2405.05728v2, Eq. (12).
+    Klein, S. R. and Nystrand, J. A.,
+    Phys. Rev. C 60, 014903 (1999).
+
+    Ge, S.-F. and Titov, O.,
+    arXiv:2405.05728v2, Eq. (12)
     """
     def __init__(self,
                  nucleus: Nucleus,
@@ -417,7 +446,7 @@ class KleinNystrandFormFactor(EffectiveRadiusFormFactor):
 
     def F(self, q: NDArray) -> NDArray:
         """
-        Klein Nystrand form Factor F(q).
+        Klein-Nystrand form Factor F(q).
 
         Parameters
         ----------
@@ -450,10 +479,11 @@ class KleinNystrandFormFactor(EffectiveRadiusFormFactor):
 
 class SymmetrizedFermiFormFactor(FormFactor):
     """
-    Symmetrized Fermi nuclear form factor, arXiv:2405.05728v2, Eq. (13).
+    Symmetrized Fermi nuclear form factor.
 
-    Define x = |q| c/(hbar*c_light), y = pi*|q| a/(hbar*c_light),
-    and k = pi*a/c. The paper's formula is
+    Define x = |q| c/(hbar*c_light),
+    y = pi*|q| a/(hbar*c_light),
+    and k = pi*a/c,
 
         F(q) = (3/x) * [sin(x)/x**2 * y/tanh(y) - cos(x)/x]
                * y/sinh(y) / (1 + k**2),
@@ -471,21 +501,16 @@ class SymmetrizedFermiFormFactor(FormFactor):
     F returns the amplitude;
     inherited response(q) returns F(q)**2.
 
-    Direct evaluation of Eq. (13) subtracts nearly equal terms at q=0.
-    This class uses the algebraically equivalent expression
-
-        F = 3/(1+k**2) * [j1(x)/x + k**2*h(y)*sin(x)/x] * y/sinh(y),
-        h(y) = (y/tanh(y) - 1)/y**2.
-
-    Small-argument series remove cancellation. A decaying-exponential
-    expression for y/sinh(y) avoids sinh overflow at large momentum.
-    These are numerical evaluations of Eq. (13), not additional physics.
-    The exact zero-momentum value is set to one.
+    The computation of F(q) uses an algebraically equivalent expression,
+    which is stable numerically for small momentum transfer.
 
     References
     ----------
-    S.-F. Ge and O. Titov, "Incoherent fermionic dark matter absorption
-    with nucleon Fermi motion", arXiv:2405.05728v2, Eq. (13).
+    Sprung, D. W. L. and Martorell, J.,
+    J. Phys. A 30 (1997) 6525.
+
+    Ge, S.-F. and Titov, O.,
+    arXiv:2405.05728v2, Eq. (13)
     """
 
     def __init__(self, nucleus: Nucleus):
@@ -539,7 +564,8 @@ class SymmetrizedFermiFormFactor(FormFactor):
 
     def F(self, q: NDArray) -> NDArray:
         """
-        Symmetrized Fermi Form Factor
+        Symmetrized Fermi Form Factor,
+        stable form.
 
         Parameters
         ----------
@@ -553,6 +579,17 @@ class SymmetrizedFermiFormFactor(FormFactor):
 
         Notes
         -----
+        Direct evaluation subtracts nearly equal terms at q=0.
+        This class uses the algebraically equivalent expression
+
+        F = 3/(1+k**2) * [j1(x)/x + k**2*h(y)*sin(x)/x] * y/sinh(y),
+        h(y) = (y/tanh(y) - 1)/y**2.
+
+        Small-argument series remove cancellation.
+        A decaying-exponential expression for y/sinh(y) avoids
+        sinh overflow at large momentum.
+        These are numerical evaluations, not additional physics.
+
         The normalization satisfies F(0) = 1.
         Signed inputs are interpreted through their magnitude |q|.
         """
