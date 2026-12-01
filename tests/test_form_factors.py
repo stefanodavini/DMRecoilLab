@@ -12,13 +12,13 @@ def _initialize_helm_xenon():
 
 def test_form_factor_helm_R1_Fermi_half_density():
     """
-    Check that R1 is the Fermi half density radius.
+    Check that c_fm is the Fermi half density radius.
     """
     nucleus = Xe131
     helm = HelmFormFactor(nucleus=nucleus)
         
     assert np.isclose(nucleus.fermi_half_density_radius_fm,
-                      helm.R1, atol=1e-14, rtol=1e-14)
+                      helm.c_fm, atol=1e-14, rtol=1e-14)
 
 def test_form_factor_helm_R1_approx():
     """
