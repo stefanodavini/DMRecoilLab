@@ -397,6 +397,19 @@ class InteractionModel(ABC):
         mn = 1e6 * NEUTRON_MASS_MeV
         return (mn * self.mass_wimp ) / (mn + self.mass_wimp)
 
+    @property
+    def _mu_A_over_mu_p(self) -> float:
+        """
+        Ratio of WIMP-nucleus to WIMP-proton
+        reduced masses.
+
+        Return
+        ------
+        float
+            mu_A / mu_p
+        """
+        return self._reduced_mass_nucleus / self._reduced_mass_proton
+
     @property 
     def mass_wimp(self) -> float:
         """

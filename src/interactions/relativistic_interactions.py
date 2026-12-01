@@ -228,8 +228,7 @@ class RelativisticDMScalarInteraction(InteractionModel):
         It is generally a normalization parameter,
         not an integrated physical cross section.
         """
-        return (self.sigma_reference
-                * (self._reduced_mass_nucleus / self._reduced_mass_proton)**2
+        return (self.sigma_reference * (self._mu_A_over_mu_p)**2
                 * self.coherent_coupling**2)
 
     
