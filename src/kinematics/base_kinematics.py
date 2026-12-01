@@ -166,6 +166,17 @@ class NuclearRecoilKinematics(ABC):
         """
         return self.mX
 
+    @property
+    def mu(self) -> float:
+        """
+        Reduced mass of the DM-target system.
+
+        Returns
+        -------
+        float
+        """
+        return self.mX * self.mT / (self.mX + self.mT)
+
     def _check_masses(self):
         """
         Raise error in case of unphysical masses.

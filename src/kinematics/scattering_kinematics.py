@@ -41,22 +41,10 @@ class ScatteringKinematics(NuclearRecoilKinematics):
     - minimum speed vmin(ER)
     - angular kinematics
     - kinematic speed masks
-    - reduced mass
 
     Concrete implementations include elastic and
     inelastic scattering models.
     """
-
-    @property
-    def mu(self) -> float:
-        """
-        Reduced mass of the WIMP-target system.
-
-        Returns
-        -------
-        float
-        """
-        return self.mX * self.mT / (self.mX + self.mT)
 
     @abstractmethod
     def vmin_from_ER(self, ER: ArrayLike) -> NDArray:
