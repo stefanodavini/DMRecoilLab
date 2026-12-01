@@ -123,9 +123,9 @@ def test_relativistic_interactions_lambda_matches_sigma_nucleus_definition():
 
     hbarc_ev_cm = 1.973269804e-5
 
-    expected = (2 * model._reduced_mass_nucleus**2
+    expected = (2 * model._reduced_mass_proton**2
                 * hbarc_ev_cm**2
-                / (np.pi * model.sigma_nucleus))**0.25
+                / (np.pi * model.sigma_proton))**0.25
 
     ratio = model.Lambda / expected
     assert np.isclose(ratio, 1, rtol=1e-14, atol=1e-14)

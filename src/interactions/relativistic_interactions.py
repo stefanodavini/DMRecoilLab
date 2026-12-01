@@ -29,12 +29,15 @@ the quantity Lambda.
 O_ss = 1 / Lambda^2 (bar chi1 chi2) (bar N N)
 O_ps = 1 / Lambda^2 (bar chi1  i gamma_5 chi2) (bar N N)
 
-Internally, Lambda is defined through the
-nucleus reference normalization
+The interaction model is internally normalized
+through the target-independent proton reference
+cross section sigma_p.
 
-    sigma_A
-    =
-    2 mu_A^2 (hbar c)^2
+The interaction scale Lambda is obtained from
+sigma_p through
+
+    sigma_p =
+    2 mu_p^2 (hbar c)^2
     / (pi Lambda^4).
 
 The relativistic differential cross section
@@ -88,8 +91,10 @@ class RelativisticDMScalarInteraction(InteractionModel):
     Notes
     -----
     d sigma / d ER = m_A * sigma_p/(2*mu_p^2)
-                    * (1-v^2)/v^2 * [Z+N*fn_over_fp]^2 * response
-                    * DM momentum factor.
+                    * (1-v^2)/v^2 * [Z+N*fn_over_fp]^2 * response(q)
+                    * DM momentum factor,
+
+    where response may include both form factor and propagator effects.
     Grid validation and kinematic masking follow InteractionModel.
     At v=0 the differential cross section is assigned zero, as in SI.
     """
@@ -234,52 +239,33 @@ class RelativisticDMScalarInteraction(InteractionModel):
         Effective interaction scale appearing
         in the relativistic DM-nucleon operator.
 
-        Defined through the nuclear reference cross section
-        sigma_A = 2 mu_A^2 (hbar c)^2 / (pi Lambda_A^4),
-
-        where
-        sigma_A = sigma_p * (mu_A/mu_p)^2 * coherent_coupling^2.
+        Defined through the proton reference cross section
+        sigma_p = 2 mu_p^2 (hbar c)^2 / (pi Lambda^4),
 
         Returns
         -------
         float
             Interaction scale (in eV)
             appearing in the effective Lagrangian.
-
-        Notes
-        -----
-        This quantity corresponds to the convention often
-        adopted in relativistic scattering papers where
-
-        d sigma / d ER = m_A / (pi Lambda_A^4) * K(v) * R(q).
         """
-        return self._Lambda_from_sigma(mu=self._reduced_mass_nucleus,
-                                       sigma=self.sigma_nucleus)
+        return self._Lambda_from_sigma(mu=self._reduced_mass_proton,
+                                       sigma=self.sigma_reference)
 
     def set_Lambda(self, Lambda):
         """
-        Sets the internal proton reference cross section
-        such that the equivalent nucleus-level coupling
-        scale equals the supplied Lambda.
+        Update sigma_p from an interaction scale Lambda.
+
+        The supplied Lambda is interpreted according to
+
+        sigma_p = 2 mu_p^2 (hbar c)^2 / (pi Lambda^4).
 
         Parameters
         ----------
         Lambda : float
-            Nucleus interaction scale in eV.
-
-        Notes
-        -----
-        Internally computes the nucleus reference 
-        normalization
-
-        sigma_A = 2 mu_A^2 (hbar c)^2 / (pi Lambda^4)
-
-        and updates the stored proton reference
-        cross section sigma_p accordingly.
+            Interaction scale in eV.
         """
-        self.sigma_p = (self._sigma_from_Lambda(mu=self._reduced_mass_proton,
+        self.sigma_p = self._sigma_from_Lambda(mu=self._reduced_mass_proton,
                                                 Lambda=Lambda)
-                        / self.coherent_coupling**2)
 
     @staticmethod
     def _sigma_from_Lambda(mu: float, Lambda: float) -> float:
