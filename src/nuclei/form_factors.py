@@ -26,6 +26,12 @@ HelmFormFactor
     unifrom spherical nuclear density profile
     convolved with a Gaussian surface thickness.
 
+KleinNystrandFormFactor
+    Eq. (12) of arXiv:2405.05728v2, using the Helm effective radius.
+
+SymmetrizedFermiFormFactor
+    Eq. (13) of arXiv:2405.05728v2, with stable zero-momentum evaluation.
+
 Notes
 -----
 Momentum transfers are expressed in eV.
@@ -299,3 +305,175 @@ class HelmFormFactor(FormFactor):
         a_fm = 0.52
         return np.sqrt(
             self.c_fm**2 + 7 / 3 * np.pi**2 * a_fm**2  - 5 * self.s_fm**2)
+
+
+class KleinNystrandFormFactor(FormFactor):
+    """Klein-Nystrand nuclear form factor, arXiv:2405.05728v2, Eq. (12).
+
+    F(q) = 3 j1(x)/x / (1 + y**2),
+    x = |q| R1/(hbar*c), y = |q| a_k/(hbar*c).
+
+    The radius R1 is the SAME rn used in Eq. (11) and HelmFormFactor:
+    R1**2 = c**2 + 7*pi**2*a**2/3 - 5*s**2,
+    c = 1.23*A**(1/3) - 0.60 fm, a = 0.52 fm, s = 0.9 fm.
+    The KN range parameter is a_k = 0.7 fm. Other KN radius conventions
+    are not used here: this class implements the cited equation specifically.
+
+    Parameters
+    ----------
+    nucleus : Nucleus
+        Target nucleus. Its mass number determines the radius.
+
+    Notes
+    -----
+    q is momentum in eV, NOT q squared; the paper's F(q**2) notation
+    describes a dependence on the momentum-transfer invariant. Lengths are
+    stored in fm and converted with the same helper as HelmFormFactor.
+    F returns the amplitude; inherited response(q) returns F(q)**2.
+
+    References
+    ----------
+    S.-F. Ge and O. Titov, "Incoherent fermionic dark matter absorption
+    with nucleon Fermi motion", arXiv:2405.05728v2, Eq. (12).
+    """
+
+    def __init__(self, nucleus: Nucleus):
+        self.A = nucleus.A
+        self.c_fm = 1.23 * self.A**(1/3) - 0.6
+        self.s_fm = 0.9
+        self.a_k_fm = 0.7
+        self.R1_fm = self.R1
+
+    def F(self, q: NDArray) -> NDArray:
+        """Return the dimensionless KN amplitude, with F(0) = 1.
+
+        Accepts a scalar or arbitrary-shaped array of momenta in eV.
+        Signed inputs are interpreted through their magnitude |q|.
+        """
+        q = np.asarray(q, dtype=float)
+
+        qR1 = convert_qr_to_dimensionless(np.abs(q) * self.R1_fm)
+        qa_k = convert_qr_to_dimensionless(np.abs(q) * self.a_k_fm)
+
+        result = np.ones_like(qR1, dtype=float)
+        mask = qR1 != 0
+        result[mask] = (
+            3 * spherical_jn(1, qR1[mask]) / qR1[mask]
+            / (1 + qa_k[mask]**2)
+        )
+        return result
+
+    @property
+    def R1(self):
+        """Effective radius rn in fm, matching Eq. (11) and HelmFormFactor."""
+        a_fm = 0.52
+        return np.sqrt(
+            self.c_fm**2 + 7 / 3 * np.pi**2 * a_fm**2 - 5 * self.s_fm**2
+        )
+
+
+class SymmetrizedFermiFormFactor(FormFactor):
+    """Symmetrized Fermi nuclear form factor, arXiv:2405.05728v2, Eq. (13).
+
+    Define x = |q| c/(hbar*c_light), y = pi*|q| a/(hbar*c_light),
+    and k = pi*a/c. The paper's formula is
+
+        F(q) = (3/x) * [sin(x)/x**2 * y/tanh(y) - cos(x)/x]
+               * y/sinh(y) / (1 + k**2),
+
+    with c = 1.23*A**(1/3) - 0.60 fm and a = 0.52 fm.
+    Here c_fm is a nuclear length, not the speed of light.
+
+    Parameters
+    ----------
+    nucleus : Nucleus
+        Target nucleus. Its mass number determines c_fm.
+
+    Notes
+    -----
+    q is momentum in eV, NOT q squared. F returns the amplitude;
+    inherited response(q) returns F(q)**2, just as for HelmFormFactor.
+
+    Direct evaluation of Eq. (13) subtracts nearly equal terms at q=0.
+    This class uses the algebraically equivalent expression
+
+        F = 3/(1+k**2) * [j1(x)/x + k**2*h(y)*sin(x)/x] * y/sinh(y),
+        h(y) = (y/tanh(y) - 1)/y**2.
+
+    Small-argument series remove cancellation. A decaying-exponential
+    expression for y/sinh(y) avoids sinh overflow at large momentum.
+    These are numerical evaluations of Eq. (13), not additional physics.
+    The exact zero-momentum value is set to one.
+
+    References
+    ----------
+    S.-F. Ge and O. Titov, "Incoherent fermionic dark matter absorption
+    with nucleon Fermi motion", arXiv:2405.05728v2, Eq. (13).
+    """
+
+    def __init__(self, nucleus: Nucleus):
+        self.A = nucleus.A
+        self.c_fm = 1.23 * self.A**(1/3) - 0.6
+        self.a_fm = 0.52
+        if self.c_fm <= 0:
+            raise ValueError("The SF half-density radius c_fm must be positive.")
+
+    @staticmethod
+    def _j1_over_x(x: NDArray) -> NDArray:
+        """Stable j1(x)/x, including the limit 1/3 at x=0."""
+        result = np.empty_like(x, dtype=float)
+        small = np.abs(x) < 0.1
+        z = x[small]**2
+        result[small] = (
+            1/3 - z/30 + z**2/840 - z**3/45360 + z**4/3991680
+        )
+        other = ~small
+        result[other] = spherical_jn(1, x[other]) / x[other]
+        return result
+
+    @staticmethod
+    def _coth_correction(y: NDArray) -> NDArray:
+        """Stable (y*coth(y)-1)/y**2, including its zero limit 1/3."""
+        result = np.empty_like(y, dtype=float)
+        small = np.abs(y) < 0.1
+        z = y[small]**2
+        result[small] = (
+            1/3 - z/45 + 2*z**2/945 - z**3/4725 + 2*z**4/93555
+        )
+        other = ~small
+        result[other] = (
+            y[other] / np.tanh(y[other]) - 1
+        ) / y[other]**2
+        return result
+
+    @staticmethod
+    def _y_over_sinh_y(y: NDArray) -> NDArray:
+        """Stable y/sinh(y) for nonnegative y, without growing exponentials."""
+        result = np.ones_like(y, dtype=float)
+        nonzero = y != 0
+        z = y[nonzero]
+        result[nonzero] = 2*z*np.exp(-z) / (-np.expm1(-2*z))
+        return result
+
+    def F(self, q: NDArray) -> NDArray:
+        """Return the dimensionless SF amplitude, with F(0) = 1.
+
+        Accepts a scalar or arbitrary-shaped array of momenta in eV.
+        Signed inputs are interpreted through their magnitude |q|.
+        """
+        q = np.asarray(q, dtype=float)
+
+        x = convert_qr_to_dimensionless(np.abs(q) * self.c_fm)
+        y = convert_qr_to_dimensionless(np.pi * np.abs(q) * self.a_fm)
+        k2 = (np.pi * self.a_fm / self.c_fm)**2
+
+        # np.sinc(t) = sin(pi*t)/(pi*t), including its exact limit at zero.
+        result = (
+            3 / (1 + k2)
+            * (self._j1_over_x(x)
+               + k2 * self._coth_correction(y) * np.sinc(x / np.pi))
+            * self._y_over_sinh_y(y)
+        )
+        result = np.asarray(result, dtype=float)
+        result = np.where(x == 0, 1.0, result)
+        return result

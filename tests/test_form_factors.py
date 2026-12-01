@@ -1,5 +1,8 @@
 from src.nuclei.isotopes import Xe131, Na23
-from src.nuclei.form_factors import HelmFormFactor, PointLikeFormFactor
+from src.nuclei.form_factors import (PointLikeFormFactor,
+                                     HelmFormFactor,
+                                     KleinNystrandFormFactor,
+                                     SymmetrizedFermiFormFactor)
 from src.utils.conversions import convert_from_fm_to_momentum_eV
 
 import numpy as np
@@ -131,3 +134,66 @@ def test_point_like_form_factor():
 
     assert np.array_equiv(ptff.response(q),
                           np.ones_like(q))
+
+def test_form_factor_kleyn_nystrand_response():
+    knff = KleinNystrandFormFactor(nucleus=Xe131)
+    q = np.logspace(1, 8, 10)
+    q[0] = 0
+    F = knff.F(q=q)
+    F2 = knff.response(q=q)
+
+    assert len(F) == len(q)
+    assert len(F2) == len(F)
+
+    assert np.all(np.isfinite(F))
+    assert np.all(np.isfinite(F2))
+    assert np.all(np.abs(F) <= 1.)
+    assert np.all(F2 >= 0)
+    assert np.allclose(F**2, F2, atol=1e-14, rtol=1e-14)
+
+def test_form_factor_kleyn_nystrand_q_zero():
+    """
+    Check behavior at zero momentum transfer
+    """
+
+    knff = KleinNystrandFormFactor(nucleus=Xe131)
+    q = np.array([0.], dtype=float)
+
+    assert knff.F(q=q)[0] == 1
+    assert knff.response(q=q)[0] == 1
+
+def test_form_factor_kleyn_nystrand_symmetry():
+    knff = KleinNystrandFormFactor(nucleus=Xe131)
+    q = np.logspace(3, 8, 10)
+    assert np.array_equiv(knff.F(q=q), knff.F(q=-1*q))
+
+def test_form_factor_symm_fermi_response():
+    sfff = KleinNystrandFormFactor(nucleus=Xe131)
+    q = np.logspace(1, 8, 10)
+    q[0] = 0
+    F = sfff.F(q=q)
+    F2 = sfff.response(q=q)
+
+    assert len(F) == len(q)
+    assert len(F2) == len(F)
+
+    assert np.all(np.isfinite(F))
+    assert np.all(np.isfinite(F2))
+    assert np.all(np.abs(F) <= 1.)
+    assert np.all(F2 >= 0)
+    assert np.allclose(F**2, F2, atol=1e-14, rtol=1e-14)
+
+def test_form_factor_symm_fermi_q_zero():
+    """
+    Check behavior at zero momentum transfer
+    """
+    sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)
+    q = np.array([0.], dtype=float)
+
+    assert sfff.F(q=q)[0] == 1
+    assert sfff.response(q=q)[0] == 1
+
+def test_form_factor_symm_fermi_symmetry():
+    sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)
+    q = np.logspace(3, 8, 10)
+    assert np.array_equiv(sfff.F(q=q), sfff.F(q=-1*q))
