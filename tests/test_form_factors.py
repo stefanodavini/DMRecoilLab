@@ -6,9 +6,26 @@ from src.nuclei.form_factors import (PointLikeFormFactor,
 from src.utils.conversions import convert_from_fm_to_momentum_eV
 
 import numpy as np
+import pytest
 
 def _initialize_helm_xenon():
     return HelmFormFactor(nucleus=Xe131)
+
+#------------------------
+# Helm and common methods
+#------------------------
+
+@pytest.mark.parametrize('a_fm', [-0.52, np.nan, np.inf])
+def test_form_factor_helm_unphysical_a_fm_raise(a_fm):
+    with pytest.raises(ValueError,
+                       match="Unphysical a_fm"):
+        HelmFormFactor(nucleus=Xe131, a_fm=a_fm)
+
+@pytest.mark.parametrize('s_fm', [-0.9, np.nan, np.inf])
+def test_form_factor_helm_unphysical_s_fm_raise(s_fm):
+    with pytest.raises(ValueError,
+                       match="Unphysical s_fm"):
+        HelmFormFactor(nucleus=Xe131, s_fm=s_fm)
 
 def test_form_factor_helm_R1_Fermi_half_density():
     """
@@ -20,6 +37,12 @@ def test_form_factor_helm_R1_Fermi_half_density():
     assert np.isclose(nucleus.fermi_half_density_radius_fm,
                       helm.c_fm, atol=1e-14, rtol=1e-14)
 
+def test_form_factor_helm_negative_R1_square_raise():
+    helm = HelmFormFactor(nucleus=Xe131, s_fm=10.0)
+
+    with pytest.raises(ValueError, match="R1"):
+        _ = helm.R1_fm
+
 def test_form_factor_helm_R1_approx():
     """
     Check that R1 is close to the
@@ -29,7 +52,7 @@ def test_form_factor_helm_R1_approx():
     helm = HelmFormFactor(nucleus=nucleus)
         
     r_approx = 1.14 * (nucleus.A)**(1/3)
-    assert np.isclose(r_approx, helm.R1, rtol=0.05)
+    assert np.isclose(r_approx, helm.R1_fm, rtol=0.05)
 
 def test_form_factor_helm_q_zero():
     """
@@ -134,6 +157,9 @@ def test_helm_na23_2ndmax_literature_value():
 
     assert np.isclose(F2max, expected, rtol=0.15)
 
+#----------
+#Point-Like
+#----------
 
 def test_point_like_form_factor():
     ptff = PointLikeFormFactor()
@@ -144,6 +170,16 @@ def test_point_like_form_factor():
 
     assert np.array_equiv(ptff.response(q),
                           np.ones_like(q))
+
+#---------------
+# Klein Nystrand
+#---------------
+
+@pytest.mark.parametrize('a_k_fm', [-0.7, np.nan, np.inf])
+def test_form_factor_kleyn_nystrand_unphysical_a_fm_raise(a_k_fm):
+    with pytest.raises(ValueError,
+                       match="Unphysical a_k_fm"):
+        KleinNystrandFormFactor(nucleus=Xe131, a_k_fm=a_k_fm)
 
 def test_form_factor_kleyn_nystrand_response():
     knff = KleinNystrandFormFactor(nucleus=Xe131)
@@ -176,6 +212,10 @@ def test_form_factor_kleyn_nystrand_symmetry():
     knff = KleinNystrandFormFactor(nucleus=Xe131)
     q = np.logspace(3, 8, 10)
     assert np.array_equiv(knff.F(q=q), knff.F(q=-1*q))
+
+#------------------
+# Symmetrized Fermi
+#------------------
 
 def test_form_factor_symm_fermi_response():
     sfff = KleinNystrandFormFactor(nucleus=Xe131)

@@ -27,7 +27,7 @@ HelmFormFactor
     convolved with a Gaussian surface thickness.
 
 KleinNystrandFormFactor
-    Eq. (12) of arXiv:2405.05728v2, using the Helm effective radius.
+    Eq. (12) of arXiv:2405.05728v2, using the Lewin-Smith effective radius.
 
 SymmetrizedFermiFormFactor
     Eq. (13) of arXiv:2405.05728v2, with stable zero-momentum evaluation.
@@ -230,8 +230,81 @@ class TabulatedFormFactor(FormFactor):
         return cls(q=data.x, F=data.y,
                    check_normalization=check_normalization)
 
+# Standard diffuseness parameter of the
+# two-parameter Fermi density profile.
+DEFAULT_FERMI_DIFFUSENESS_FM = 0.52
+# Gaussian surface thickness used in the
+# Lewin-Smith Helm parameterization.
+DEFAULT_SURFACE_THICKNESS_FM = 0.9
 
-class HelmFormFactor(FormFactor):
+class EffectiveRadiusFormFactor(FormFactor):
+    """
+    Base class for form factors that depend on the
+    Lewin-Smith effective nuclear radius R1.
+
+    The effective radius is defined as
+        R1² = c² + 7π²a²/3 - 5s²
+
+    where
+        c : Fermi half-density radius
+        a : Fermi surface diffuseness
+        s : Gaussian surface thickness
+
+    Parameters
+    ----------
+    nucleus : Nucleus
+        Target nucleus.
+    a_fm : float, optional
+        Fermi diffuseness parameter in fm.
+        Default is 0.52 fm.
+    s_fm : float, optional
+        Gaussian surface thickness in fm.
+        Default is 0.9 fm.
+
+    Notes
+    -----
+    This class is intended as a common base for
+    Helm-like form factors that employ the
+    Lewin-Smith effective radius prescription.
+    """
+    def __init__(self,
+                 nucleus: Nucleus,
+                 a_fm: float = DEFAULT_FERMI_DIFFUSENESS_FM,
+                 s_fm: float = DEFAULT_SURFACE_THICKNESS_FM):
+        self.c_fm = nucleus.fermi_half_density_radius_fm
+
+        if not np.isfinite(a_fm) or a_fm < 0:
+            raise ValueError("Unphysical a_fm")
+        self.a_fm = a_fm
+
+        if not np.isfinite(s_fm) or s_fm < 0:
+            raise ValueError("Unphysical s_fm")
+        self.s_fm = s_fm
+
+    @property
+    def R1_fm(self) -> float:
+        """
+        Lewin-Smith effective nuclear radius R1 (fm).
+
+        Raises
+        ------
+        ValueError
+        If the supplied parameters lead to a negative
+        value of R1².
+
+        Notes
+        -----
+        The effective radius is
+        R1² = c² + 7π²a²/3 - 5s².
+        Default parameters follow Lewin & Smith (1996).
+        """
+        R1_square = self.c_fm**2 + 7 / 3 * np.pi**2 * self.a_fm**2  - 5 * self.s_fm**2
+        if R1_square < 0:
+            raise ValueError("Supplied parameters lead to a negative R1^2")
+        return np.sqrt(R1_square)
+
+
+class HelmFormFactor(EffectiveRadiusFormFactor):
     """
     Helm nuclear form factor.
 
@@ -243,18 +316,25 @@ class HelmFormFactor(FormFactor):
 
     Parameters
     ----------
-    nucleus
+    nucleus : Nucleus
         Target nucleus.
+    a_fm : float, optional
+        Fermi diffuseness parameter in fm.
+        Default is 0.52 fm.
+    s_fm : float, optional
+        Gaussian surface thickness in fm.
+        Default is 0.9 fm.
 
-    References
-    ----------
-    Lewin and Smith (1996),
-    Astroparticle Physics 6, 87.
+    Notes
+    -----
+    Default values reproduce the Lewin-Smith
+    Helm parameterization.
     """
-    def __init__(self, nucleus: Nucleus):
-        self.c_fm = nucleus.fermi_half_density_radius_fm
-        self.s_fm = 0.9
-        self.R1_fm = self.R1
+    def __init__(self,
+                 nucleus: Nucleus,
+                 a_fm: float = DEFAULT_FERMI_DIFFUSENESS_FM,
+                 s_fm: float = DEFAULT_SURFACE_THICKNESS_FM):
+        super().__init__(nucleus=nucleus, a_fm=a_fm, s_fm=s_fm)
 
     def F(self, q: NDArray) -> NDArray:
         """
@@ -290,41 +370,29 @@ class HelmFormFactor(FormFactor):
 
         return F
 
-    @property
-    def R1(self):
-        """
-        Effective radius (fm) in Lewin-Smith prescription
 
-        Notes
-        -----
-        The effective radius is
-        R1² = c² + 7π²a²/3 - 5s².
-        Default parameters follow Lewin & Smith (1996).
-        """
-        a_fm = 0.52
-        return np.sqrt(
-            self.c_fm**2 + 7 / 3 * np.pi**2 * a_fm**2  - 5 * self.s_fm**2)
-
-
-class KleinNystrandFormFactor(FormFactor):
+class KleinNystrandFormFactor(EffectiveRadiusFormFactor):
     """
     Klein-Nystrand nuclear form factor, arXiv:2405.05728v2, Eq. (12).
 
     F(q) = 3 j1(x)/x / (1 + y**2),
     x = |q| R1 / (hbar*c), y = |q| a_k / (hbar*c).
 
-    The radius R1 is the same used in HelmFormFactor:
-    R1**2 = c**2 + 7*pi**2*a**2/3 - 5*s**2,
-    c is the Fermi half-density radius in fm.
-    a = 0.52 fm, s = 0.9 fm.
-    The KN range parameter is a_k = 0.7 fm.
-    Other KN radius conventions are not used here:
-    this class implements the cited equation specifically.
+    where a_k is the KN range parameter.
 
     Parameters
     ----------
     nucleus : Nucleus
         Target nucleus.
+    a_fm : float, optional
+        Fermi diffuseness parameter in fm.
+        Default is 0.52 fm.
+    s_fm : float, optional
+        Gaussian surface thickness in fm.
+        Default is 0.9 fm.
+    a_k_fm : float, optional
+        KN range parameter.
+        Default is 0.7 fm.
 
     Notes
     -----
@@ -336,12 +404,16 @@ class KleinNystrandFormFactor(FormFactor):
     S.-F. Ge and O. Titov, "Incoherent fermionic dark matter absorption
     with nucleon Fermi motion", arXiv:2405.05728v2, Eq. (12).
     """
+    def __init__(self,
+                 nucleus: Nucleus,
+                 a_fm: float = DEFAULT_FERMI_DIFFUSENESS_FM,
+                 s_fm: float = DEFAULT_SURFACE_THICKNESS_FM,
+                 a_k_fm: float = 0.7):
+        super().__init__(nucleus=nucleus, a_fm=a_fm, s_fm=s_fm)
 
-    def __init__(self, nucleus: Nucleus):
-        self.c_fm = nucleus.fermi_half_density_radius_fm
-        self.s_fm = 0.9
-        self.a_k_fm = 0.7
-        self.R1_fm = self.R1
+        if not np.isfinite(a_k_fm) or a_k_fm < 0:
+            raise ValueError("Unphysical a_k_fm")
+        self.a_k_fm = a_k_fm
 
     def F(self, q: NDArray) -> NDArray:
         """
@@ -374,14 +446,6 @@ class KleinNystrandFormFactor(FormFactor):
             / (1 + qa_k[mask]**2)
         )
         return result
-
-    @property
-    def R1(self):
-        """Effective radius rn in fm, matching Eq. (11) and HelmFormFactor."""
-        a_fm = 0.52
-        return np.sqrt(
-            self.c_fm**2 + 7 / 3 * np.pi**2 * a_fm**2 - 5 * self.s_fm**2
-        )
 
 
 class SymmetrizedFermiFormFactor(FormFactor):
@@ -426,7 +490,7 @@ class SymmetrizedFermiFormFactor(FormFactor):
 
     def __init__(self, nucleus: Nucleus):
         self.c_fm = nucleus.fermi_half_density_radius_fm
-        self.a_fm = 0.52
+        self.a_fm = DEFAULT_FERMI_DIFFUSENESS_FM
 
     @staticmethod
     def _j1_over_x(x: NDArray) -> NDArray:
@@ -445,7 +509,10 @@ class SymmetrizedFermiFormFactor(FormFactor):
 
     @staticmethod
     def _coth_correction(y: NDArray) -> NDArray:
-        """Stable (y*coth(y)-1)/y**2, including its zero limit 1/3."""
+        """
+        Stable evaluation of (y coth(y) - 1) / y²
+        including the limiting value 1/3 at y = 0.
+        """
         result = np.empty_like(y, dtype=float)
         small = np.abs(y) < 0.1
         z = y[small]**2
@@ -460,7 +527,10 @@ class SymmetrizedFermiFormFactor(FormFactor):
 
     @staticmethod
     def _y_over_sinh_y(y: NDArray) -> NDArray:
-        """Stable y/sinh(y) for nonnegative y, without growing exponentials."""
+        """
+        Stable evaluation of y / sinh(y)
+        for nonnegative y.
+        """
         result = np.ones_like(y, dtype=float)
         nonzero = y != 0
         z = y[nonzero]
