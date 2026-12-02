@@ -3,17 +3,77 @@ from src.nuclei.form_factors import (PointLikeFormFactor,
                                      HelmFormFactor,
                                      KleinNystrandFormFactor,
                                      SymmetrizedFermiFormFactor)
-from src.utils.conversions import convert_from_fm_to_momentum_eV
+from src.utils.conversions import (convert_from_fm_to_momentum_eV,
+                                   convert_qr_to_dimensionless)
 
 import numpy as np
 import pytest
 
-def _initialize_helm_xenon():
-    return HelmFormFactor(nucleus=Xe131)
+FORM_FACTOR_CLASSES = [
+    HelmFormFactor,
+    KleinNystrandFormFactor,
+    SymmetrizedFermiFormFactor,
+]
+
+EFFECTIVE_RADIUS_FORM_FACTORS = [
+    HelmFormFactor,
+    KleinNystrandFormFactor,
+]
+
+FERMI_FORM_FACTORS = [
+    HelmFormFactor,
+    SymmetrizedFermiFormFactor,
+]
 
 #------------------------
-# Helm and common methods
+# Common methods
 #------------------------
+
+@pytest.mark.parametrize("form_factor_cls", FORM_FACTOR_CLASSES)
+@pytest.mark.parametrize("nucleus", [Xe131, Na23])
+def test_form_factor_common_properties(form_factor_cls, nucleus):
+    """
+    Check the common behaviour
+    for F(q) and response = F^2(q)
+    """
+    ff = form_factor_cls(nucleus=nucleus)
+    q = np.logspace(1, 8, 50)
+    q[0] = 0
+    F = ff.F(q=q)
+
+    # checks on F(q)
+    assert len(F) == len(q)
+    assert np.all(np.isfinite(F))
+    assert np.all(np.abs(F) <= 1.)
+
+    # checks on response = F(q)^2
+    F2 = ff.response(q=q)
+    assert len(F2) == len(q)
+    assert np.all(np.isfinite(F2))
+    assert np.all(F2 >= 0)
+    assert np.all(F2 <= 1)
+    assert F2[0] == 1.
+    assert np.allclose(F**2, F2, atol=1e-14, rtol=1e-14)
+
+@pytest.mark.parametrize("form_factor_cls", FORM_FACTOR_CLASSES)
+def test_form_factor_c_Fermi_half_density(form_factor_cls):
+    """
+    Check that c_fm is the Fermi half density radius.
+    """
+    nucleus = Xe131
+    ff = form_factor_cls(nucleus=nucleus)
+        
+    assert np.isclose(nucleus.fermi_half_density_radius_fm,
+                      ff.c_fm, atol=1e-14, rtol=1e-14)
+
+@pytest.mark.parametrize("form_factor_cls", EFFECTIVE_RADIUS_FORM_FACTORS)
+def test_form_factor_negative_R1_square_raise(form_factor_cls):
+    """
+    Check that a large s leading to negative R1 square
+    raises error.
+    """
+    with pytest.raises(ValueError, match="R1"):
+        form_factor_cls(nucleus=Xe131, s_fm=10.0)
 
 @pytest.mark.parametrize('a_fm', [-0.52, np.nan, np.inf])
 def test_form_factor_helm_unphysical_a_fm_raise(a_fm):
@@ -27,73 +87,18 @@ def test_form_factor_helm_unphysical_s_fm_raise(s_fm):
                        match="Unphysical s_fm"):
         HelmFormFactor(nucleus=Xe131, s_fm=s_fm)
 
-def test_form_factor_helm_R1_Fermi_half_density():
-    """
-    Check that c_fm is the Fermi half density radius.
-    """
-    nucleus = Xe131
-    helm = HelmFormFactor(nucleus=nucleus)
-        
-    assert np.isclose(nucleus.fermi_half_density_radius_fm,
-                      helm.c_fm, atol=1e-14, rtol=1e-14)
 
-def test_form_factor_helm_negative_R1_square_raise():
-    with pytest.raises(ValueError, match="R1"):
-        HelmFormFactor(nucleus=Xe131, s_fm=10.0)
-
-def test_form_factor_helm_R1_approx():
-    """
-    Check that R1 is close to the
-    approximated value 1.14 A^(1/3) fm
-    """
-    nucleus = Xe131
-    helm = HelmFormFactor(nucleus=nucleus)
-        
-    r_approx = 1.14 * (nucleus.A)**(1/3)
-    assert np.isclose(r_approx, helm.R1_fm, rtol=0.05)
-
-def test_form_factor_helm_q_zero():
-    """
-    Check behavior at zero momentum transfer
-    """
-    helm = _initialize_helm_xenon()
-    q = np.array([0.], dtype=float)
-
-    F = helm.F(q)
-    assert F[0] == 1
-
-    F2 = helm.response(q)
-    assert F2[0] == 1
-
-def test_form_factor_helm_finite():
-    helm = _initialize_helm_xenon()
-    q = np.logspace(3, 8)
-    q[0] = 0.
-    F = helm.F(q)
-
-    assert np.all(np.isfinite(F))
-
-def test_response_helm_non_negative():
-    helm = _initialize_helm_xenon()
-    q = np.logspace(3, 8)
-    F2 = helm.response(q)
-
-    assert np.all(np.isfinite(F2))
-    assert np.all(F2 >= 0)
-
-def test_response_helm_bounded():
-    helm = _initialize_helm_xenon()
-    q = np.logspace(1, 8)
-    absF = abs(helm.F(q))
-    assert np.all(absF <= 1)
+#-----
+# Helm
+#-----
 
 def test_form_factor_helm_symmetry():
-    helm = _initialize_helm_xenon()
+    helm = HelmFormFactor(nucleus=Xe131)
     q = np.logspace(3, 9, 10)
     assert np.array_equiv(helm.F(q=q), helm.F(q=-1*q))
 
 def test_helm_large_q_suppression():
-    helm = _initialize_helm_xenon()
+    helm = HelmFormFactor(nucleus=Xe131)
     q = np.array([1e3, 1e8])
     F2 = helm.response(q)
 
@@ -184,33 +189,6 @@ def test_form_factor_kleyn_nystrand_unphysical_a_fm_raise(a_k_fm):
                        match="Unphysical a_k_fm"):
         KleinNystrandFormFactor(nucleus=Xe131, a_k_fm=a_k_fm)
 
-def test_form_factor_kleyn_nystrand_response():
-    knff = KleinNystrandFormFactor(nucleus=Xe131)
-    q = np.logspace(1, 8, 10)
-    q[0] = 0
-    F = knff.F(q=q)
-    F2 = knff.response(q=q)
-
-    assert len(F) == len(q)
-    assert len(F2) == len(F)
-
-    assert np.all(np.isfinite(F))
-    assert np.all(np.isfinite(F2))
-    assert np.all(np.abs(F) <= 1.)
-    assert np.all(F2 >= 0)
-    assert np.allclose(F**2, F2, atol=1e-14, rtol=1e-14)
-
-def test_form_factor_kleyn_nystrand_q_zero():
-    """
-    Check behavior at zero momentum transfer
-    """
-
-    knff = KleinNystrandFormFactor(nucleus=Xe131)
-    q = np.array([0.], dtype=float)
-
-    assert knff.F(q=q)[0] == 1
-    assert knff.response(q=q)[0] == 1
-
 def test_form_factor_kleyn_nystrand_symmetry():
     knff = KleinNystrandFormFactor(nucleus=Xe131)
     q = np.logspace(3, 8, 10)
@@ -220,32 +198,6 @@ def test_form_factor_kleyn_nystrand_symmetry():
 # Symmetrized Fermi
 #------------------
 
-def test_form_factor_symm_fermi_response():
-    sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)
-    q = np.logspace(1, 8, 10)
-    q[0] = 0
-    F = sfff.F(q=q)
-    F2 = sfff.response(q=q)
-
-    assert len(F) == len(q)
-    assert len(F2) == len(F)
-
-    assert np.all(np.isfinite(F))
-    assert np.all(np.isfinite(F2))
-    assert np.all(np.abs(F) <= 1.)
-    assert np.all(F2 >= 0)
-    assert np.allclose(F**2, F2, atol=1e-14, rtol=1e-14)
-
-def test_form_factor_symm_fermi_q_zero():
-    """
-    Check behavior at zero momentum transfer
-    """
-    sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)
-    q = np.array([0.], dtype=float)
-
-    assert sfff.F(q=q)[0] == 1
-    assert sfff.response(q=q)[0] == 1
-
 def test_form_factor_symm_fermi_symmetry():
     sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)
     q = np.logspace(3, 8, 10)
@@ -253,4 +205,42 @@ def test_form_factor_symm_fermi_symmetry():
 
 def test_form_factor_symm_fermi_overflow_protection():
     sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)
-    assert np.isfinite(sfff.F(np.logspace(1e-3, 12))).all()
+    assert np.isfinite(sfff.F(np.logspace(-3, 12))).all()
+
+#-----------------------
+# Physics approximations
+#-----------------------
+
+@pytest.mark.parametrize("form_factor_cls", EFFECTIVE_RADIUS_FORM_FACTORS)
+@pytest.mark.parametrize("nucleus", [Xe131, Na23])
+def test_form_factor_R1_approx(form_factor_cls, nucleus):
+    """
+    Check that R1 is close to the
+    approximated value 1.14 A^(1/3) fm.
+    """
+    ff = form_factor_cls(nucleus=nucleus)
+    r_approx = 1.14 * (nucleus.A)**(1/3)
+
+    assert np.isclose(r_approx, ff.R1_fm, rtol=0.05)
+
+@pytest.mark.parametrize("form_factor_cls", FERMI_FORM_FACTORS)
+@pytest.mark.parametrize("nucleus", [Xe131, Na23])
+def test_form_factor_low_q_matches_fermi_rms_radius(form_factor_cls, nucleus):
+    """
+    Recover the low-q form factor from Fermi mean-square radius.
+    """
+    c_fm = nucleus.fermi_half_density_radius_fm
+    a_fm = 0.52
+    r_rms = np.sqrt((3.0 / 5.0) * c_fm**2
+        + (7.0 / 5.0) * (np.pi * a_fm)**2)
+
+    q = np.array([5e4, 1e5])  # eV
+    qr_nat = convert_qr_to_dimensionless(qr=q*r_rms)
+
+    # F(q) = 1 - q^2 <r^2>/6 + O(q^4), with q in fm^-1.
+    inferred_F = 1 - qr_nat**2/6
+
+    form_factor = form_factor_cls(nucleus=nucleus)
+
+    assert np.allclose(inferred_F, form_factor.F(q=q),
+                       rtol=2e-6, atol=0.0)
