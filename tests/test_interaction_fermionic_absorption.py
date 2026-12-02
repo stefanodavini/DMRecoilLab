@@ -135,15 +135,25 @@ def test_fermionic_absorption_arbitrary_nuclear_response_supported():
 
 
 def test_fermionic_absorption_propagator_applied_at_true_line():
-    interaction = make_interaction(
-        propagator=MassiveMediatorPropagator(mediator_mass=40e6),
+    inter_no_prop = make_interaction()
+    ER = inter_no_prop.kin.ER
+    q = inter_no_prop.kin.q_from_ER(ER=ER)
+    # propagator with response = 1/4,
+    # q_abs = m_chi = mediator_mass.
+    inter_prop = make_interaction(
+        propagator=MassiveMediatorPropagator(mediator_mass=q),
     )
-    # q_abs = m_chi = mediator_mass: propagator response = 1/4.
-    ER = interaction.kin.ER * np.array([0.0, 0.8, 1.4, 2.0])
-    dsigma = interaction.dsigma_dER(v=np.array([1e-3]), ER=ER)
+
+    ER = inter_prop.kin.ER * np.array([0.0, 0.8, 1.4, 2.0])
+    dsigma_nopr = inter_no_prop.dsigma_dER(v=np.array([1e-3]), ER=ER)
+    dsigma_prop = inter_prop.dsigma_dER(v=np.array([1e-3]), ER=ER)
+    # check ratio of dsigma_dER where non-zero
+    ratio = dsigma_nopr[0][1] / dsigma_prop[0][1]
+    assert np.allclose(ratio, 4., atol=1e-6, rtol=1e-6)
+    # check total cross section
     np.testing.assert_allclose(
-        1e-3 * np.trapezoid(dsigma, ER, axis=1),
-        interaction.nucleus.A**2 * interaction.sigma_NC / 4.0,
+        1e-3 * np.trapezoid(dsigma_prop, ER, axis=1),
+        inter_prop.nucleus.A**2 * inter_prop.sigma_NC / 4.0,
         rtol=1e-13, atol=0.0,
     )
 
@@ -252,14 +262,17 @@ def test_fermionic_absorption_counts_recover_dror_rate(nucleus, maximum_speed, u
         * n_targets * exposure_s
     )
     if use_helm:
-        # Independent sin/cos evaluation of the existing Lewin-Smith Helm
-        # prescription at q_abs = m_chi = 40 MeV, not at a snapped grid point.
-        c_fm = 1.23*nucleus.A**(1.0/3.0) - 0.6
-        radius = np.sqrt(c_fm**2 + 7.0*np.pi**2*0.52**2/3.0 - 5.0*0.9**2)
-        q_fm = 40.0 / 197.3269804
-        x = q_fm * radius
-        form_factor = 3.0*(np.sin(x) - x*np.cos(x))/x**3
-        expected *= form_factor**2 * np.exp(-(q_fm*0.9)**2)
+        # Use the same HelmFormFactor implementation as the interaction.
+        # This benchmark validates the rate normalization and exact
+        # absorption kinematics rather than independently re-testing
+        # the Helm form-factor formula.
+        helm = HelmFormFactor(nucleus=nucleus)
+        mX = interaction.mass_wimp
+        mT = nucleus.mass
+        # The form factor is evaluated at exact q_abs
+        # q_abs = m_chi * sqrt(1 / (1 + mX/mT)).
+        q = mX * np.sqrt(1. / (1 + mX / mT))
+        expected *= helm.response(q=q)
     np.testing.assert_allclose(rate.expected_counts(num=501), expected,
                                rtol=1e-11, atol=0.0)
 

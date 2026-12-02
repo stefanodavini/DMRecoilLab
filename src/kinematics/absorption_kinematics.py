@@ -6,8 +6,8 @@ from src.kinematics.base_kinematics import NuclearRecoilKinematics
 
 class AbsorptionKinematics(NuclearRecoilKinematics):
     """
-    Leading-order monochromatic chi + N -> nu + N,
-    for mX << mT, neglecting incident velocity broadening.
+    Monochromatic chi + N -> nu + N
+    neglecting velocity broadening.
 
     Parameters
     ----------
@@ -19,7 +19,12 @@ class AbsorptionKinematics(NuclearRecoilKinematics):
     Notes
     -----
     Assumes a massless neutrino and neglects velocity broadening.
-    The recoil energy is ER = mX**2 / (2*mT).
+
+    The implementation uses the exact zero-velocity recoil energy
+        ER = mX**2 / (2 * (mT + mX)).
+
+    which reduces to Dror Eq. (3.4)
+        ER ≈ mX**2 / (2 * mT) for mX << mT
 
     Reference
     _________
@@ -38,13 +43,15 @@ class AbsorptionKinematics(NuclearRecoilKinematics):
         """
         Return the monochromatic nuclear recoil energy in eV.
         """
-        return self.mX**2 / (2.0 * self.mT)
+        return self.mX**2 / (2.0 * (self.mT + self.mX))
 
     def q_from_ER(self, ER: ArrayLike) -> NDArray:
         """
-        Absorbed DM momentum scale inferred from the monochromatic recoil.
+        Momentum transfer inferred from the recoil energy in eV,
+        using q = sqrt(2*mT*ER).
 
-        Nonrelativistic target-recoil approximation.
+        For the absorption line,
+        q_abs = mX * sqrt(1 / (1 + mX/mT)).
         """
         ER = np.asarray(ER, dtype=float)
         with np.errstate(invalid="ignore"):
