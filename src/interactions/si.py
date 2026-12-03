@@ -279,16 +279,14 @@ class SIInteraction(InteractionModel):
         -----
         The nuclear cross section is
 
-        sigma_A
-        =
-        sigma_p *(mu_A / mu_p)^2
-        * [Z + (A - Z) fn/fp]^2.
+        sigma_A = sigma_p * (mu_A/mu_p)^2 * coherent_coupling^2,
+        where
+        coherent_coupling = Z + (A - Z) fn/fp.
 
         For isospin-conserving interactions,
-
-        sigma_A = sigma_p * (mu_A / mu_p)^2 *A^2.
+        sigma_A = sigma_p * (mu_A / mu_p)^2 * A^2.
         """
-        mu_ratio2 = (self._reduced_mass_nucleus /self._reduced_mass_proton)**2
+        mu_ratio2 = (self._mu_A_over_mu_p)**2
         return self.sigma_p *  mu_ratio2 * self.coherent_coupling**2
 
     @property
