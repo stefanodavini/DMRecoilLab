@@ -87,7 +87,6 @@ def test_form_factor_helm_unphysical_s_fm_raise(s_fm):
                        match="Unphysical s_fm"):
         HelmFormFactor(nucleus=Xe131, s_fm=s_fm)
 
-
 #-----
 # Helm
 #-----
@@ -197,6 +196,12 @@ def test_form_factor_kleyn_nystrand_symmetry():
 #------------------
 # Symmetrized Fermi
 #------------------
+
+@pytest.mark.parametrize('a_fm', [-0.52, 0., np.nan, np.inf])
+def test_form_factor_symm_fermi_a_fm_raise(a_fm):
+    with pytest.raises(ValueError,
+                       match="Unphysical a_fm"):
+        SymmetrizedFermiFormFactor(nucleus=Xe131, a_fm=a_fm)
 
 def test_form_factor_symm_fermi_symmetry():
     sfff = SymmetrizedFermiFormFactor(nucleus=Xe131)

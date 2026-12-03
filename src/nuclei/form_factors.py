@@ -282,8 +282,8 @@ class EffectiveRadiusFormFactor(FormFactor):
     ------
     ValueError
         If a_fm or s_fm are unphysical.
-        If the supplied parameters lead to a negative
-        value of R1².
+        If the supplied parameters lead to a
+        non-positive value of R1².
 
     Notes
     -----
@@ -325,8 +325,8 @@ class EffectiveRadiusFormFactor(FormFactor):
         Default parameters follow Lewin & Smith (1996).
         """
         R1_square = self.c_fm**2 + 7 / 3 * np.pi**2 * self.a_fm**2  - 5 * self.s_fm**2
-        if R1_square < 0:
-            raise ValueError("Supplied parameters lead to a negative R1^2")
+        if R1_square <= 0:
+            raise ValueError("Supplied parameters lead to a non-positive R1^2")
         return np.sqrt(R1_square)
 
 
@@ -495,6 +495,9 @@ class SymmetrizedFermiFormFactor(FormFactor):
     ----------
     nucleus : Nucleus
         Target nucleus.
+    a_fm : float, optional
+        Fermi diffuseness parameter in fm.
+        Default is 0.52 fm.
 
     Notes
     -----
@@ -513,9 +516,15 @@ class SymmetrizedFermiFormFactor(FormFactor):
     arXiv:2405.05728v2, Eq. (13)
     """
 
-    def __init__(self, nucleus: Nucleus):
+    def __init__(self,
+                 nucleus: Nucleus,
+                 a_fm: float = DEFAULT_FERMI_DIFFUSENESS_FM):
+
+        if not np.isfinite(a_fm) or a_fm <= 0:
+            raise ValueError("Unphysical a_fm")
+        self.a_fm = a_fm
+
         self.c_fm = nucleus.fermi_half_density_radius_fm
-        self.a_fm = DEFAULT_FERMI_DIFFUSENESS_FM
 
     @staticmethod
     def _j1_over_x(x: NDArray) -> NDArray:
