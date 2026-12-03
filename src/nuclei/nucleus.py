@@ -75,3 +75,17 @@ class Nucleus:
         """
         return self.A - self.Z
 
+    @property
+    def fermi_half_density_radius_fm(self) -> float:
+        """
+        Half-density radius c (fm) in the standard
+        two-parameter Fermi charge-density model.
+
+        The empirical parameterization is
+
+            c = 1.23 A^(1/3) - 0.60 fm
+
+        following Lewin & Smith (1996).
+        """
+        return 1.23 * self.A**(1/3) - 0.60
+
