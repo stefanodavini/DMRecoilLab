@@ -75,6 +75,13 @@ def test_nucleus_is_immutable():
     with pytest.raises(FrozenInstanceError):
         ar.A = 39
 
+def test_nucleus_fermi_half_density_radius():
+    isotopes = [Si29, Ar40, Ge73, Xe129, Xe131]
+    for nuc in isotopes:
+        expected = 1.23 * nuc.A**(1/3) - 0.60
+        assert np.isclose(nuc.fermi_half_density_radius_fm,
+                          expected, atol=1e-10, rtol=1e-10)
+
 def test_xenon_dictionary():
     assert XENON[129] is Xe129
     assert XENON[131] is Xe131
