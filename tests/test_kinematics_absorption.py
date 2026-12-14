@@ -82,3 +82,17 @@ def test_absorption_q_from_ER_inverse_relation():
     q = kin.q_from_ER(ER=ER)
 
     assert np.isclose(q**2/(2*kin.mT), ER)
+
+def test_absorption_kinematic_equal_masses():
+    """
+    Check exact zero-velocity kinematics with a massless neutrino.
+    """
+    mass = 40e9 # eV
+    kin = AbsorptionKinematics(mX=mass, mT=mass)
+
+    recoil = kin.ER
+    momentum = kin.q_from_ER(recoil)
+
+    # Analytic results for mX == mT.
+    assert np.isclose(recoil, mass / 4, rtol=1e-12, atol=1e-9)
+    assert np.isclose(momentum, mass / np.sqrt(2), rtol=1e-12, atol=1e-9)

@@ -1,3 +1,10 @@
+"""
+Dark matter absorption kinematics: chi + N -> nu + N.
+
+Assumes a non-relativistic target nucleus and a relativistic,
+massless outgoing neutrino. Neglects DM velocity broadening.
+"""
+
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
