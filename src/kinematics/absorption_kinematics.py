@@ -3,12 +3,17 @@ Dark matter absorption kinematics: chi + N -> nu + N.
 
 Assumes a non-relativistic target nucleus and a relativistic,
 massless outgoing neutrino. Neglects DM velocity broadening.
+
+VelocityBroadenedAbsorptionKinematics instead includes velocity broadening,
+through the exact relativistic two-body kinematics of
+RelativisticInelasticKinematics with a small effective neutrino mass.
 """
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from src.kinematics.base_kinematics import NuclearRecoilKinematics
+from src.kinematics.relativistic_kinematics import RelativisticInelasticKinematics
 
 
 class AbsorptionKinematics(NuclearRecoilKinematics):
@@ -84,68 +89,71 @@ class AbsorptionKinematics(NuclearRecoilKinematics):
         return 0.0
 
 
-class VelocityBroadenedAbsorptionKinematics(AbsorptionKinematics):
-    """Leading-order absorption kinematics with halo-velocity broadening.
+class VelocityBroadenedAbsorptionKinematics(RelativisticInelasticKinematics):
+    """
+    Velocity-broadened absorption kinematics, chi + N -> nu + N.
 
-    This class follows Dror et al., Appendix A, in the approximation
-    ``mX << mT``. The recoil energy is no longer fixed: for a given incoming
-    speed, the allowed recoil interval follows from
+    Exact relativistic two-body kinematics for absorption with a
+    non-zero incident DM speed, obtained from
+    RelativisticInelasticKinematics with the outgoing neutrino as the
+    final-state particle, m2 = m_nu_eff.
 
-        v_min(ER) = abs(ER + sqrt(2*mT*ER) - mX) / mX.
+    For an incident speed v the recoil energy lies in
 
-    Speeds are dimensionless (``c = 1``), energies and masses are in eV.
-    The outgoing neutrino is treated as massless and the target recoil as
-    non-relativistic. This is intended for use with
-    ``VelocityBroadenedFermionicAbsorptionInteraction``.
+        ER_min(v) <= ER <= ER_max(v),
+
+    and the inverse relation gives the minimum speed v_min(ER).
+    At O(v), with a non-relativistic recoil, this reduces to
+
+        v_min(ER) = |ER + q - mX| / mX,    q = sqrt(2 mT ER)   (Eq. A.3),
+
+    of Dror et al., Appendix A. At v = 0 the interval collapses to the
+    monochromatic line of AbsorptionKinematics,
+
+        ER_min(0) = ER_max(0) = mX**2 / (2 * (mT + mX)).
+
+    Parameters
+    ----------
+    mX : float
+        Dark matter mass in eV.
+    mT : float
+        Target nucleus mass in eV.
+    m_nu_eff : float, optional
+        Effective neutrino mass in eV. Default 0.1 eV.
+
+    Notes
+    -----
+    Effective neutrino mass. RelativisticInelasticKinematics requires a
+    strictly positive final-state mass, so the massless neutrino is
+    replaced by m_nu_eff. For m_nu_eff << mX the bounds do not depend on
+    its value: from 1e-3 eV to 10 eV they agree within 1e-6 eV for
+    mX = 40 MeV on Ar40 (see tests). Keep m_nu_eff many orders of
+    magnitude below mX.
+
+    Relation to Eq. (A.3). The exact bounds include relativistic and
+    finite-recoil corrections beyond O(v). For mX = 40 MeV on Ar40 they
+    differ from Eq. (A.3) by about 0.1 eV, on a line about 150 eV wide
+    for the standard halo; the difference grows with mX/mT.
+
+    Thresholds. The reaction is exothermic: threshold_speed is 0 and
+    every speed 0 <= v < 1 is allowed. Inherited conventions apply:
+    vmin_from_ER(0) is inf (zero transfer cannot absorb the DM mass),
+    and q_from_ER uses the relativistic q = sqrt(ER (ER + 2 mT)).
+
+    Units:
+        mass      -> eV
+        energy    -> eV
+        momentum  -> eV
+        velocity  -> c = 1
+
+    Reference
+    _________
+    J. A. Dror, G. Elor and R. McGehee,
+    "Absorption of Fermionic Dark Matter by Nuclear Targets",
+    Journal of High Energy Physics, JHEP 02 (2020) 134.
+    DOI: 10.1007/JHEP02(2020)134.
+    arXiv:1908.10861v2 [hep-ph], Appendix A, Eq. (A.3).
     """
 
-    @property
-    def ER(self) -> float:
-        """Return the zero-speed line energy implied by Eq. (A.3), in eV.
-
-        In the heavy-target limit this is ``mX**2 / (2*mT)``.
-        """
-        q0 = self._q_from_energy_release(self.mX, self.mT)
-        return float(q0**2 / (2.0 * self.mT))
-
-    def vmin_from_ER(self, ER: ArrayLike) -> NDArray:
-        """Minimum incident speed required for recoil energy ``ER``.
-
-        Implements Dror et al., Appendix A, Eq. (A.3), in units ``c = 1``.
-        """
-        ER = np.asarray(ER, dtype=float)
-        with np.errstate(invalid="ignore"):
-            q = np.sqrt(2.0 * self.mT * ER)
-        return np.abs(ER + q - self.mX) / self.mX
-
-    def p_nu_from_ER(self, ER: ArrayLike) -> NDArray:
-        """Outgoing neutrino momentum at the angular solution, in eV.
-
-        Implements the momentum appearing in Dror et al., Appendix A,
-        Eq. (A.4). Values outside its real kinematic domain are returned as
-        zero; the interaction model masks those recoils from the rate.
-        """
-        ER = np.asarray(ER, dtype=float)
-        q = self.q_from_ER(ER)
-        p_nu_squared = 2.0 * self.mX * q - 2.0 * ER * (self.mT + q)
-        return np.sqrt(np.maximum(p_nu_squared, 0.0))
-
-    @staticmethod
-    def _q_from_energy_release(energy_release: NDArray,
-                               mT: float) -> NDArray:
-        """Solve q + q**2/(2*mT) = energy_release stably."""
-        energy_release = np.asarray(energy_release, dtype=float)
-        return (2.0 * energy_release /
-                (1.0 + np.sqrt(1.0 + 2.0 * energy_release / mT)))
-
-    def ER_min(self, v: ArrayLike) -> NDArray:
-        """Lower recoil boundary allowed at incident speed ``v``."""
-        v = np.asarray(v, dtype=float)
-        q_min = self._q_from_energy_release(self.mX * (1.0 - v), self.mT)
-        return q_min**2 / (2.0 * self.mT)
-
-    def ER_max(self, v: ArrayLike) -> NDArray:
-        """Upper recoil boundary allowed at incident speed ``v``."""
-        v = np.asarray(v, dtype=float)
-        q_max = self._q_from_energy_release(self.mX * (1.0 + v), self.mT)
-        return q_max**2 / (2.0 * self.mT)
+    def __init__(self, mX: float, mT: float, m_nu_eff: float = 0.1):
+        super().__init__(mX=mX, mT=mT, m2=m_nu_eff)

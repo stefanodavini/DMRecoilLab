@@ -1,9 +1,7 @@
 """
-Coherent neutral-current fermionic DM absorption.
+Coherent, monochromatic neutral-current fermionic DM absorption.
 
-For chi + A -> nu + A, this module provides a monochromatic leading-order
-model and a velocity-broadened model following Appendix A of Dror et al.
-The monochromatic model implements
+For chi + A -> nu + A, this module implements
 
     E_abs = m_chi^2 / (2 * (m_A + m_chi)),
     q_abs = m_chi * sqrt(1 / (1 + m_chi / m_A))
@@ -20,8 +18,8 @@ there is no additional nuclear-mass rescaling.
 
 response(q) is the product of the nuclear and propagator responses.
 FormFactor.response already contains F(q)**2 and must not be squared again.
-For the monochromatic model, multiplication by the physical flux in
-RateCalculator gives an integrated rate per nucleus of
+For a normalized halo, multiplication by the physical flux in RateCalculator
+gives an integrated rate per nucleus of
 
     (rho_chi/m_chi) * c * sigma_NC * A^2 * response(q_abs).
 
@@ -39,10 +37,42 @@ J. A. Dror, G. Elor and R. McGehee,
 Journal of High Energy Physics, JHEP 02 (2020) 134.
 DOI: 10.1007/JHEP02(2020)134.
 arXiv:1908.10861v2 [hep-ph], Eqs. (3.4)-(3.8).
-Both implementations assume coherent isoscalar absorption and a massless
-neutrino. The monochromatic model neglects velocity broadening; the broadened
-model includes the leading velocity-dependent kinematic correction in the
-heavy-target approximation ``m_chi << m_A``. Incoherent absorption is excluded.
+FermionicAbsorptionInteraction retains only the leading monochromatic,
+coherent isoscalar contribution for non-relativistic DM and a massless
+neutrino. Velocity broadening and incoherent absorption are excluded.
+
+Velocity-broadened model
+------------------------
+VelocityBroadenedFermionicAbsorptionInteraction retains the O(v) term of
+energy conservation, following Dror et al., Appendix A, Eqs. (A.1)-(A.6).
+At fixed incident speed the recoil energy spans a finite interval, and the
+halo average broadens the monochromatic line into a continuous spectrum.
+It uses the same sigma_NC normalization and the same nuclear and propagator
+responses as the monochromatic model, with
+VelocityBroadenedAbsorptionKinematics.
+
+Examples
+--------
+>>> from src.nuclei.isotopes import Ar40
+>>> from src.interactions.particles import WIMP
+>>> from src.kinematics.absorption_kinematics import (
+...     VelocityBroadenedAbsorptionKinematics)
+
+>>> wimp = WIMP(mass=40e6, spin=0.5)
+
+>>> kin = VelocityBroadenedAbsorptionKinematics(mX=wimp.mass, mT=Ar40.mass)
+
+>>> interaction = VelocityBroadenedFermionicAbsorptionInteraction(
+...     wimp=wimp,
+...     nucleus=Ar40,
+...     kinematics=kin,
+...     sigma_NC=1e-48,
+... )
+
+>>> v = np.linspace(1e-5, 2.6e-3, 2000)
+>>> ER = np.linspace(kin.ER_min(v[-1]), kin.ER_max(v[-1]), 500)
+
+>>> dsigma = interaction.dsigma_dER(v=v, ER=ER)
 """
 
 import numpy as np
@@ -201,24 +231,128 @@ class FermionicAbsorptionInteraction(InteractionModel):
         return self.nucleus.A**2 * self.sigma_NC
 
 
-class VelocityBroadenedFermionicAbsorptionInteraction(
-    FermionicAbsorptionInteraction
-):
-    """Velocity-broadened coherent fermionic DM absorption.
+class VelocityBroadenedFermionicAbsorptionInteraction(InteractionModel):
+    """
+    Velocity-broadened fermionic DM absorption, chi + N -> nu + N.
 
-    Implements the angle-integrated, leading-velocity rate kernel used in
-    Dror et al., Appendix A, Eq. (A.6), under ``m_chi << m_A``. The parent
-    monochromatic interaction remains available as a separate model.
+    Coherent, isoscalar neutral-current absorption on a nucleus, including
+    the leading velocity dependence of energy conservation
+    (Dror et al., Appendix A).
 
-    The framework rate calculator integrates ``v * d_sigma/dER`` over its
-    normalized speed distribution. Therefore this class supplies a
-    differential cross section proportional to ``1/beta**2`` with the
-    per-recoil kinematic prefactor and the ``v_min(ER)`` mask. After the
-    speed integration, this gives the ``integral g(v)/v`` halo factor in
-    Eq. (A.6).
+    At O(v), energy conservation fixes the angle between q and the DM
+    velocity (Eqs. A.1-A.2). The allowed range of that angle requires
 
-    Parameters are the same as for ``FermionicAbsorptionInteraction``, but
-    ``kinematics`` must be a ``VelocityBroadenedAbsorptionKinematics``.
+        v >= v_min(ER) = |ER + q - m_chi| / m_chi            (Eq. A.3),
+
+    and the differential rate per target nucleus is
+
+        dR/dER = (rho_chi/m_chi) * sigma_NC * A^2 * response(q)
+                 * m_A q / (2 m_chi^2 p_nu)
+                 * integral_{v > v_min} g(v)/v dv           (Eq. A.6),
+
+    where:
+        q
+            Momentum transfer, q = sqrt(2 m_A ER).
+        p_nu
+            Outgoing neutrino momentum (Eq. A.4),
+            p_nu = sqrt(2 m_chi q - 2 ER (m_A + q)).
+        sigma_NC
+            Dror's per-nucleon coefficient,
+            sigma_NC = m_chi^2 / (4 pi Lambda^4); see the module notes.
+        A
+            Mass number; A^2 is the coherent enhancement.
+        response(q)
+            Product of nuclear and propagator responses;
+            for a form factor it equals F(q)^2.
+        g(v)
+            Normalized speed distribution in the detector frame.
+
+    The interaction provides the differential cross section
+
+        dsigma/dER (v) = sigma_NC A^2 response(q)
+                         * m_A q / (2 m_chi^2 p_nu) / v^2
+
+    inside the kinematically allowed region and zero elsewhere.
+    RateCalculator integrates v * dsigma/dER * g(v) over v,
+    which reproduces the halo integral of Eq. (A.6).
+
+    Parameters
+    ----------
+    wimp : WIMP
+        Incident DM particle; mass in eV.
+    nucleus : Nucleus
+        Recoiling target nucleus; mass in eV.
+    kinematics : VelocityBroadenedAbsorptionKinematics
+        Relativistic absorption kinematics with a small effective
+        neutrino mass, with matching DM and target masses.
+        It defines the allowed interval [ER_min(v), ER_max(v)].
+    sigma_NC : float, optional
+        Finite, non-negative per-nucleon coefficient sigma_NC of Dror,
+        in cm^2. Default is 1e-40 cm^2.
+        Same convention as FermionicAbsorptionInteraction:
+        use the same value for all targets at fixed DM mass and
+        microscopic coupling. The interaction applies A**2 internally.
+    nuclear_response : NuclearResponse, optional
+        Dimensionless cross-section response. Defaults to point-like.
+        FormFactor instances already return F(q)^2 through response(q).
+    propagator : Propagator, optional
+        Dimensionless cross-section response. Defaults to point-like.
+
+    Raises
+    ------
+    TypeError
+        If kinematics is not a VelocityBroadenedAbsorptionKinematics.
+    ValueError
+        If sigma_NC is not finite or is negative.
+
+    Notes
+    -----
+    Validity. The kernel follows Appendix A at O(v), for m_chi << m_A,
+    a non-relativistic recoil and a massless neutrino.
+    The recoil bounds used for masking are the exact relativistic ones of
+    VelocityBroadenedAbsorptionKinematics; at O(v) they coincide with
+    Eq. (A.3). The responses are evaluated at the relativistic
+    q = sqrt(ER (ER + 2 m_A)) of the kinematics, which differs from
+    sqrt(2 m_A ER) by a relative O(ER/m_A) ~ 1e-6.
+    Grid validation and kinematic masking follow InteractionModel.
+    At v=0 the differential cross section is assigned zero, as in SI.
+
+    Monochromatic limit. Integrating the rate over ER gives the
+    leading-order rate of FermionicAbsorptionInteraction (Eq. 3.7),
+
+        (rho_chi/m_chi) * c * sigma_NC * A^2 * response(q_abs),
+
+    up to O(m_chi/m_A) corrections (about -1.5 m_chi/m_A for a
+    point-like nucleus, e.g. -0.16% at 40 MeV on Ar40).
+
+    Numerical integration. The line is narrow (about 150 eV wide at
+    m_chi = 40 MeV on Ar40, for the standard halo) and dsigma/dER jumps
+    from zero at v_min(ER). The speed grid (num in RateCalculator.dRdER)
+    and the ER grid must resolve it. The trapezoidal error on the step
+    scales as 1/num and is largest in the tails of the line, where the
+    halo integral tends to zero.
+
+    With this model, call RateCalculator.expected_counts with num=5000.
+    The default num=500 puts only a few ER points on the line and biases
+    the counts by about 1.4% (checked at m_chi = 40 and 200 MeV on Ar40).
+    With num=5000 the bias is about 1e-5.
+
+    Units:
+        mass      -> eV
+        energy    -> eV
+        momentum  -> eV
+        velocity  -> c = 1
+        sigma_NC  -> cm^2
+        dsigma/dER -> cm^2/eV
+
+    References
+    ----------
+    J. A. Dror, G. Elor and R. McGehee,
+    "Absorption of Fermionic Dark Matter by Nuclear Targets",
+    Journal of High Energy Physics, JHEP 02 (2020) 134.
+    DOI: 10.1007/JHEP02(2020)134.
+    arXiv:1908.10861v2 [hep-ph], Appendix A, Eqs. (A.1)-(A.6);
+    monochromatic limit, Eq. (3.7).
     """
 
     def __init__(
@@ -236,91 +370,97 @@ class VelocityBroadenedFermionicAbsorptionInteraction(
                 "Velocity-broadened absorption requires "
                 "VelocityBroadenedAbsorptionKinematics."
             )
+
         super().__init__(
             wimp=wimp,
             nucleus=nucleus,
             kinematics=kinematics,
-            sigma_NC=sigma_NC,
             nuclear_response=nuclear_response,
             propagator=propagator,
         )
 
-    def eta_kernel(self, ER: NDArray) -> tuple[NDArray, NDArray]:
-        """Return the speed-independent factorization of ``dsigma_dER``.
-
-        The broadened cross section factorizes as
-
-            d_sigma/dER(beta, ER) = K(ER) * theta(beta - beta_min(ER)) / beta^2,
-
-        so the speed integral performed by ``RateCalculator`` reduces to
-        the halo integral ``eta(v_min)`` of Dror et al., Eq. (A.6).
-
-        Parameters
-        ----------
-        ER : ndarray, shape (NER,)
-            Finite, non-negative, strictly increasing recoil energies in eV.
-
-        Returns
-        -------
-        K : ndarray, shape (NER,)
-            ``sigma_A * response(q) * m_A*q / (2*m_chi^2*p_nu)``, in cm^2/eV.
-            Zero where ``p_nu`` or ``ER`` is not positive.
-        beta_min : ndarray, shape (NER,)
-            Minimum incident speed, Eq. (A.3), in units of c.
-        """
-        _, ER = self._convert_validate_v_ER(v=np.array([0.0]), ER=ER)
-
-        q = self.kin.q_from_ER(ER)
-        p_nu = self.kin.p_nu_from_ER(ER)
-        beta_min = self.kin.vmin_from_ER(ER)
-        response = self.momentum_transfer_response(ER=ER)
-
-        safe_p_nu = np.where(p_nu > 0.0, p_nu, 1.0)
-        kernel = (
-            self.sigma_A
-            * response
-            * self.nucleus.mass
-            * q
-            / (2.0 * self.wimp.mass**2 * safe_p_nu)
-        )
-        allowed = (p_nu > 0.0) & (ER > 0.0)
-        kernel = np.nan_to_num(np.where(allowed, kernel, 0.0),
-                               nan=0.0, posinf=0.0, neginf=0.0)
-        return kernel, beta_min
+        self.sigma_NC = float(sigma_NC)
+        self._validate_sigma_reference()
 
     def dsigma_dER(self, v: NDArray, ER: NDArray) -> NDArray:
-        """Evaluate the continuous differential cross section.
+        """
+        Differential cross section, masked.
+
+        Evaluates
+
+        dsigma/dER = sigma_NC A^2 response(q)
+                     * m_A q / (2 m_chi^2 p_nu) / v^2
+
+        with q = sqrt(2 m_A ER) and p_nu from Dror et al., Eq. (A.4),
+        and response(q) including the nuclear form factor and
+        propagator response.
+
+        Recoils outside [ER_min(v), ER_max(v)] of the kinematics,
+        recoils with p_nu <= 0, and the row at v=0 are returned as zero.
 
         Parameters
         ----------
         v : ndarray, shape (Nv,)
-            Incoming speeds ``beta = v/c``.
+            Incoming WIMP-speed grid
+            in unit c=1.
         ER : ndarray, shape (NER,)
-            Recoil energies in eV.
+            Recoil-energy grid in eV.
 
         Returns
         -------
         ndarray, shape (Nv, NER)
-            Differential cross section in cm^2/eV. Recoils requiring a
-            speed larger than the corresponding row speed are zeroed.
 
-        Notes
-        -----
-        The kernel is
+            Differential cross section evaluated
+            on the speed-recoil-energy mesh,
+            in cm^2/eV.
 
-            d_sigma/dER = sigma_A * response(q) *
-                [m_A*q/(2*m_chi^2*p_nu)] / beta^2,
+            Axis convention:
+            axis 0 -> speed
+            axis 1 -> recoil energy
 
-        where ``q = sqrt(2*m_A*ER)`` and ``p_nu`` and ``v_min`` follow
-        Dror et al., Appendix A. The halo average in ``RateCalculator`` then
-        supplies ``integral_{v>v_min} g(v)/v dv``. ``RateCalculator`` uses
-        ``eta_kernel`` instead, which evaluates that integral exactly;
-        this method is kept for the generic speed-grid path and cross-checks.
+        Both inputs must be non-empty, finite, strictly increasing 1D
+        grids (singletons are allowed), with v >= 0 and ER >= 0.
         """
         v, ER = self._convert_validate_v_ER(v=v, ER=ER)
-        kernel, beta_min = self.eta_kernel(ER)
+        ER_grid, v_grid = self._broadcast_grids(v=v, ER=ER)
 
-        safe_beta = np.where(v > 0.0, v, np.inf)
-        dsigma = kernel[None, :] / safe_beta[:, None]**2
-        allowed = v[:, None] >= beta_min[None, :]
-        return np.where(allowed, dsigma, 0.0)
+        # q and p_nu as in Dror et al., Eq. (A.4) (non-relativistic recoil);
+        # the kinematic mask uses the exact relativistic bounds.
+        q = np.sqrt(2.0 * self.nucleus.mass * ER_grid)
+        p_nu_squared = (2.0 * self.wimp.mass * q
+                        - 2.0 * ER_grid * (self.nucleus.mass + q))
+        p_nu = np.sqrt(np.maximum(p_nu_squared, 0.0))
+        response = self.momentum_transfer_response(ER=ER_grid)
+
+        kinematic_prefactor = np.where(
+            (v_grid > 0) & (p_nu > 0),
+            self.nucleus.mass * q
+            / (2.0 * self.wimp.mass**2 * np.where(p_nu > 0, p_nu, 1.0)
+               * np.where(v_grid > 0, v_grid, 1.0)**2),
+            0.0,
+        )
+
+        dsigma_unmasked = self.sigma_A * response * kinematic_prefactor
+
+        return self._apply_mask_to_dsigmadER(
+            dsigmadER=dsigma_unmasked, v=v, ER=ER)
+
+    @property
+    def sigma_reference(self) -> float:
+        """Target-independent per-nucleon coefficient sigma_NC, in cm^2."""
+        return self.sigma_NC
+
+    @property
+    def sigma_A(self) -> float:
+        """
+        Coherent nuclear coefficient, in cm^2.
+
+        Defined as
+
+        sigma_A = A^2 * sigma_NC.
+
+        It excludes the nuclear and propagator responses and the
+        kinematic factor m_A q / (2 m_chi^2 p_nu v^2); it is a
+        normalization, not an integrated physical cross section.
+        """
+        return self.nucleus.A**2 * self.sigma_NC
