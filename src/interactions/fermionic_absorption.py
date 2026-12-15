@@ -3,23 +3,25 @@ Coherent, monochromatic neutral-current fermionic DM absorption.
 
 For chi + A -> nu + A, this module implements
 
-    E_abs = m_chi**2 / (2*m_A),  q_abs = m_chi,
-    d_sigma_A/d_ER = sigma_NC * A**2 * response(q_abs)
-                    * delta(E_R-E_abs) / beta.
+    E_abs = m_chi^2 / (2 * (m_A + m_chi)),
+    q_abs = m_chi * sqrt(1 / (1 + m_chi / m_A))
+    d_sigma_A/d_ER = sigma_NC * A^2 * response(q_abs)
+                    * delta(E_R - E_abs) / beta.
 
 The input sigma_NC is Dror's target-independent per-nucleon coefficient
-sigma_NC = m_chi**2 / (4*pi*Lambda**4), converted to cm^2. It is the
-velocity-weighted coefficient beta*sigma_NC for a point-like nucleon,
-not a velocity-independent physical cross section. The sigma_reference
-property returns sigma_NC. The coherent factor A**2 is applied once,
-inside this class; there is no additional nuclear-mass rescaling.
+sigma_NC = m_chi^2 / (4*pi*Lambda**4), converted to cm^2.
+It is the velocity-weighted coefficient beta*sigma_NC for a point-like nucleon,
+not a velocity-independent physical cross section.
+The sigma_reference property returns sigma_NC.
+The coherent factor A**2 is applied once, inside this class;
+there is no additional nuclear-mass rescaling.
 
 response(q) is the product of the nuclear and propagator responses.
 FormFactor.response already contains F(q)**2 and must not be squared again.
 For a normalized halo, multiplication by the physical flux in RateCalculator
 gives an integrated rate per nucleus of
 
-    (rho_chi/m_chi) * c * sigma_NC * A**2 * response(q_abs).
+    (rho_chi/m_chi) * c * sigma_NC * A^2 * response(q_abs).
 
 The detector supplies the number of target nuclei and exposure time.
 
@@ -36,8 +38,8 @@ Journal of High Energy Physics, JHEP 02 (2020) 134.
 DOI: 10.1007/JHEP02(2020)134.
 arXiv:1908.10861v2 [hep-ph], Eqs. (3.4)-(3.8).
 The implementation retains only the leading monochromatic, coherent
-isoscalar contribution for non-relativistic DM, a massless neutrino and
-m_chi << m_A. Velocity broadening and incoherent absorption are excluded.
+isoscalar contribution for non-relativistic DM and a massless neutrino.
+Velocity broadening and incoherent absorption are excluded.
 """
 
 import numpy as np
@@ -65,10 +67,9 @@ class FermionicAbsorptionInteraction(InteractionModel):
         Leading-order absorption kinematics, with matching particle masses.
     sigma_NC : float, optional
         Finite, non-negative per-nucleon coefficient sigma_NC of Dror,
-        in cm^2. Default is 1e-40 cm^2. Use the same value for all targets
-        at fixed DM mass and microscopic coupling. The interaction applies
-        A**2 internally. For point-like responses and beta > 0, the total
-        physical nuclear cross section is A**2*sigma_NC/beta.
+        in cm^2. Default is 1e-40 cm^2.
+        Use the same value for all targets at fixed DM mass and microscopic coupling.
+        The interaction applies A**2 internally.
     nuclear_response : NuclearResponse, optional
         Dimensionless cross-section response. Defaults to point-like.
         FormFactor instances already return F(q)^2 through response(q).
@@ -77,14 +78,18 @@ class FermionicAbsorptionInteraction(InteractionModel):
 
     Notes
     -----
-    For beta > 0, each speed row contains the same recoil line, with height
-    proportional to 1/beta. Multiplication by the physical incident speed
-    in RateCalculator cancels this dependence, giving the velocity-independent
-    leading-order rate. At beta=0, the row is set to zero as a numerical
+    For beta > 0, each speed row contains the same recoil line,
+    with height proportional to 1/beta.
+    Multiplication by the physical incident speed in RateCalculator
+    cancels this dependence, giving the velocity-independent
+    leading-order rate.
+    At beta=0, the row is set to zero as a numerical
     convention, not as the physical limit of the cross section.
-    Scattering kinematic masks are not applied. Nuclear and propagator
-    responses are evaluated at the true absorption energy, even when its
-    nearest grid point has a slightly different energy.
+    Nuclear and propagator responses are evaluated at the true absorption energy,
+    even when its nearest grid point has a slightly different energy.
+
+    For point-like responses and beta > 0, the total
+    physical nuclear cross section is A^2 * sigma_NC / beta.
     """
 
     def __init__(
@@ -145,8 +150,8 @@ class FermionicAbsorptionInteraction(InteractionModel):
         -----
         The single non-zero entry for each positive speed is divided by its
         trapezoidal weight: half the adjacent spacing at an endpoint, or half
-        the distance between neighboring points in the interior. For beta > 0,
-        integration over a grid containing the line returns
+        the distance between neighboring points in the interior.
+        For beta > 0, integration over a grid containing the line returns
         A**2*sigma_NC/beta times the momentum-transfer response,
         including for non-uniform grids. The line must lie inside the grid;
         include its true energy explicitly when applying sharp cuts.

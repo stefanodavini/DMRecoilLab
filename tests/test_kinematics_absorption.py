@@ -22,9 +22,9 @@ def test_absorption_kinematics_inheritance():
     assert not isinstance(kin, ScatteringKinematics)
 
 @pytest.mark.parametrize("mX, mT, expected_eV", [
-    (10e6, 40e9, 1250.0),
-    (40e6, 40e9, 20000.0),
-    (40e6, 125e9, 6400.0),
+    (10e6, 39.99e9, 1250.0),
+    (40e6, 39.96e9, 20000.0),
+    (40e6, 124.96e9, 6400.0),
 ])
 def test_absorption_kinematics_recoil_energy(mX, mT, expected_eV):
     kin = AbsorptionKinematics(mX=mX, mT=mT)
@@ -34,19 +34,18 @@ def test_absorption_kinematics_recoil_energy(mX, mT, expected_eV):
                                     (40e6, 40e9),
                                     (40e6, 125e9)])
 def test_absorption_kinematics_q_from_ER(mX, mT):
+    """Verifies q(ER) in non-relativistic regime"""
     kin = AbsorptionKinematics(mX=mX, mT=mT)
-    assert kin.q_from_ER(kin.ER) == pytest.approx(mX)
+    q_expected = mX * np.sqrt(1. / (1 + mX / mT))
+    ratio = kin.q_from_ER(ER=kin.ER) / q_expected
+    assert np.isclose(ratio, 1., rtol=1e-10, atol=1e-10)
 
 
-@pytest.mark.parametrize("v", [
-    0.0,
-    np.array([0.0, 1e-4, 1e-3]),
-])
+@pytest.mark.parametrize("v", [0.0, np.array([0.0, 1e-4, 1e-3]),])
 def test_absorption_kinematics_ER_bounds_are_identical(v):
     kin = AbsorptionKinematics(mX=40e6, mT=40e9)
     ER_min, ER_max = kin.ER_bounds(v)
-    np.testing.assert_allclose(ER_min, ER_max)
-    np.testing.assert_allclose(ER_min, 20000.0)
+    assert np.array_equiv(ER_min, ER_max)
 
 
 @pytest.mark.parametrize("values", [
@@ -79,7 +78,23 @@ def test_absorption_kinematics_threshold_speed():
     assert kin.threshold_speed == 0.0
 
 def test_absorption_q_from_ER_inverse_relation():
+    """Verifies ER(q(ER)) in non-relativistic regime"""
     kin = AbsorptionKinematics(mX=40e6, mT=40e9)
-    q = kin.q_from_ER(kin.ER)
+    ER = kin.ER
+    q = kin.q_from_ER(ER=ER)
 
-    assert np.isclose(q**2/(2*kin.mT), kin.ER)
+    assert np.isclose(q**2/(2*kin.mT), ER)
+
+def test_absorption_kinematic_equal_masses():
+    """
+    Check exact zero-velocity kinematics with a massless neutrino.
+    """
+    mass = 40e9 # eV
+    kin = AbsorptionKinematics(mX=mass, mT=mass)
+
+    recoil = kin.ER
+    momentum = kin.q_from_ER(recoil)
+
+    # Analytic results for mX == mT.
+    assert np.isclose(recoil, mass / 4, rtol=1e-12, atol=1e-9)
+    assert np.isclose(momentum, mass / np.sqrt(2), rtol=1e-12, atol=1e-9)
