@@ -34,6 +34,7 @@ def test_absorption_kinematics_recoil_energy(mX, mT, expected_eV):
                                     (40e6, 40e9),
                                     (40e6, 125e9)])
 def test_absorption_kinematics_q_from_ER(mX, mT):
+    """Verifies q(ER) in non-relativistic regime"""
     kin = AbsorptionKinematics(mX=mX, mT=mT)
     q_expected = mX * np.sqrt(1. / (1 + mX / mT))
     ratio = kin.q_from_ER(ER=kin.ER) / q_expected
@@ -77,6 +78,7 @@ def test_absorption_kinematics_threshold_speed():
     assert kin.threshold_speed == 0.0
 
 def test_absorption_q_from_ER_inverse_relation():
+    """Verifies ER(q(ER)) in non-relativistic regime"""
     kin = AbsorptionKinematics(mX=40e6, mT=40e9)
     ER = kin.ER
     q = kin.q_from_ER(ER=ER)

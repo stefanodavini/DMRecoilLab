@@ -263,13 +263,11 @@ def test_fermionic_absorption_counts_recover_dror_rate(nucleus, maximum_speed, u
     )
     if use_helm:
         # Use the same HelmFormFactor implementation as the interaction.
-        # This benchmark validates the rate normalization and exact
-        # absorption kinematics rather than independently re-testing
-        # the Helm form-factor formula.
         helm = HelmFormFactor(nucleus=nucleus)
         mX = interaction.mass_wimp
         mT = nucleus.mass
-        # The form factor is evaluated at exact q_abs
+        # The form factor is evaluated at q_abs from
+        # exact absorption energy in the non-relativistic regime
         # q_abs = m_chi * sqrt(1 / (1 + mX/mT)).
         q = mX * np.sqrt(1. / (1 + mX / mT))
         expected *= helm.response(q=q)
@@ -384,5 +382,3 @@ def test_fermionic_absorption_dror_darkside_sigma_nc_at_40_mev():
         rtol=0.10,
         atol=0.0,
     )
-
-
