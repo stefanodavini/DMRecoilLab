@@ -82,3 +82,70 @@ class AbsorptionKinematics(NuclearRecoilKinematics):
         Minimum physically allowed incoming WIMP speed.
         """
         return 0.0
+
+
+class VelocityBroadenedAbsorptionKinematics(AbsorptionKinematics):
+    """Leading-order absorption kinematics with halo-velocity broadening.
+
+    This class follows Dror et al., Appendix A, in the approximation
+    ``mX << mT``. The recoil energy is no longer fixed: for a given incoming
+    speed, the allowed recoil interval follows from
+
+        v_min(ER) = abs(ER + sqrt(2*mT*ER) - mX) / mX.
+
+    Speeds are dimensionless (``c = 1``), energies and masses are in eV.
+    The outgoing neutrino is treated as massless and the target recoil as
+    non-relativistic. This is intended for use with
+    ``VelocityBroadenedFermionicAbsorptionInteraction``.
+    """
+
+    @property
+    def ER(self) -> float:
+        """Return the zero-speed line energy implied by Eq. (A.3), in eV.
+
+        In the heavy-target limit this is ``mX**2 / (2*mT)``.
+        """
+        q0 = self._q_from_energy_release(self.mX, self.mT)
+        return float(q0**2 / (2.0 * self.mT))
+
+    def vmin_from_ER(self, ER: ArrayLike) -> NDArray:
+        """Minimum incident speed required for recoil energy ``ER``.
+
+        Implements Dror et al., Appendix A, Eq. (A.3), in units ``c = 1``.
+        """
+        ER = np.asarray(ER, dtype=float)
+        with np.errstate(invalid="ignore"):
+            q = np.sqrt(2.0 * self.mT * ER)
+        return np.abs(ER + q - self.mX) / self.mX
+
+    def p_nu_from_ER(self, ER: ArrayLike) -> NDArray:
+        """Outgoing neutrino momentum at the angular solution, in eV.
+
+        Implements the momentum appearing in Dror et al., Appendix A,
+        Eq. (A.4). Values outside its real kinematic domain are returned as
+        zero; the interaction model masks those recoils from the rate.
+        """
+        ER = np.asarray(ER, dtype=float)
+        q = self.q_from_ER(ER)
+        p_nu_squared = 2.0 * self.mX * q - 2.0 * ER * (self.mT + q)
+        return np.sqrt(np.maximum(p_nu_squared, 0.0))
+
+    @staticmethod
+    def _q_from_energy_release(energy_release: NDArray,
+                               mT: float) -> NDArray:
+        """Solve q + q**2/(2*mT) = energy_release stably."""
+        energy_release = np.asarray(energy_release, dtype=float)
+        return (2.0 * energy_release /
+                (1.0 + np.sqrt(1.0 + 2.0 * energy_release / mT)))
+
+    def ER_min(self, v: ArrayLike) -> NDArray:
+        """Lower recoil boundary allowed at incident speed ``v``."""
+        v = np.asarray(v, dtype=float)
+        q_min = self._q_from_energy_release(self.mX * (1.0 - v), self.mT)
+        return q_min**2 / (2.0 * self.mT)
+
+    def ER_max(self, v: ArrayLike) -> NDArray:
+        """Upper recoil boundary allowed at incident speed ``v``."""
+        v = np.asarray(v, dtype=float)
+        q_max = self._q_from_energy_release(self.mX * (1.0 + v), self.mT)
+        return q_max**2 / (2.0 * self.mT)

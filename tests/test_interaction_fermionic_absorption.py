@@ -15,14 +15,21 @@ from src.halo.shm import StandardHaloModel
 from src.rates import RateCalculator
 from scipy.constants import c, electron_volt
 from src.analysis.experiment_matching import predict_counts_from_counts_match
-from src.interactions.fermionic_absorption import FermionicAbsorptionInteraction
+from src.interactions.fermionic_absorption import (
+    FermionicAbsorptionInteraction,
+    VelocityBroadenedFermionicAbsorptionInteraction,
+)
 from src.interactions.particles import WIMP
 from src.interactions.propagators import MassiveMediatorPropagator, PointLikePropagator
-from src.kinematics.absorption_kinematics import AbsorptionKinematics
+from src.kinematics.absorption_kinematics import (
+    AbsorptionKinematics,
+    VelocityBroadenedAbsorptionKinematics,
+)
 from src.kinematics.scattering_kinematics import ElasticKinematics, InelasticKinematics
 from src.nuclei.base_nuclear_response import NuclearResponse, PointLikeNuclearResponse
 from src.nuclei.form_factors import HelmFormFactor, TabulatedFormFactor
 from src.nuclei.isotopes import Ar40, Xe131
+from src.utils.constants import C_kmps
 
 
 def make_interaction(nucleus=Ar40, sigma_NC=1e-40, **kwargs):
@@ -328,6 +335,203 @@ def test_fermionic_absorption_coefficient_recovers_same_rate_for_different_halos
         detector=detector,
     ).expected_counts(num=501) for vmax in [200.0, 800.0]]
     np.testing.assert_allclose(counts[0], counts[1], rtol=1e-11, atol=0.0)
+
+
+def test_velocity_broadened_absorption_bounds_recover_input_speed():
+    kinematics = VelocityBroadenedAbsorptionKinematics(
+        mX=40.0e6, mT=Ar40.mass,
+    )
+    beta = np.array([0.0, 1.0e-4, 5.0e-4, 1.0e-3])
+
+    for recoil_energy in (kinematics.ER_min(beta), kinematics.ER_max(beta)):
+        np.testing.assert_allclose(
+            kinematics.vmin_from_ER(recoil_energy), beta,
+            rtol=1e-10, atol=1e-14,
+        )
+
+
+def test_velocity_broadened_absorption_rate_matches_dror_appendix_a6():
+    """Compare RateCalculator to an independent evaluation of Dror Eq. (A.6)."""
+    m_chi = 40.0e6  # eV
+    sigma_NC = 2.0e-48  # cm^2
+    rho_chi = 0.4e9  # eV/cm^3
+    v_max = 600.0  # km/s
+    kinematics = VelocityBroadenedAbsorptionKinematics(
+        mX=m_chi, mT=Ar40.mass,
+    )
+    interaction = VelocityBroadenedFermionicAbsorptionInteraction(
+        wimp=WIMP(mass=m_chi, spin=0.5),
+        nucleus=Ar40,
+        kinematics=kinematics,
+        sigma_NC=sigma_NC,
+    )
+    halo = TriangularSpeedHalo(v_max)
+    rate = RateCalculator(
+        halo=halo, interaction=interaction, rho_dm=rho_chi,
+    )
+
+    # Resolve the full kinematic width around the zero-speed line.
+    ER = np.linspace(kinematics.ER - 120.0, kinematics.ER + 120.0, 25)
+    actual = rate.dRdER(ER=ER, num=20001)
+
+    # For g(v)=2v/v_max^2, eta(beta_min)=integral g_beta/beta d beta
+    # is analytic. This evaluates Eq. (A.6) without using dsigma_dER.
+    q = np.sqrt(2.0 * Ar40.mass * ER)
+    p_nu_squared = 2.0 * m_chi * q - 2.0 * ER * (Ar40.mass + q)
+    p_nu = np.sqrt(np.maximum(p_nu_squared, 0.0))
+    beta_min = np.abs(ER + q - m_chi) / m_chi
+    v_min_kmps = beta_min * C_kmps
+    eta_beta = C_kmps * np.maximum(
+        2.0 * (v_max - v_min_kmps) / v_max**2,
+        0.0,
+    )
+    prefactor = (
+        sigma_NC * Ar40.A**2 * Ar40.mass * q
+        / (2.0 * m_chi**2 * np.where(p_nu > 0.0, p_nu, 1.0))
+    )
+    expected = (
+        (rho_chi / m_chi) * (C_kmps * 1.0e5)
+        * prefactor * eta_beta
+    )
+    expected = np.where(p_nu > 0.0, expected, 0.0)
+
+    np.testing.assert_allclose(actual, expected, rtol=2e-3, atol=0.0)
+
+
+def test_velocity_broadened_absorption_integrated_rate_recovers_monochromatic_limit():
+    """The broadened line area should approach Dror's leading-order rate."""
+    m_chi = 40.0e6  # eV
+    rho_chi = 0.4e9  # eV/cm^3
+    kinematics = VelocityBroadenedAbsorptionKinematics(
+        mX=m_chi, mT=Ar40.mass,
+    )
+    interaction = VelocityBroadenedFermionicAbsorptionInteraction(
+        wimp=WIMP(mass=m_chi, spin=0.5),
+        nucleus=Ar40,
+        kinematics=kinematics,
+        sigma_NC=2.0e-48,
+    )
+    v_max = 600.0  # km/s
+    halo = TriangularSpeedHalo(v_max)
+    rate = RateCalculator(
+        halo=halo, interaction=interaction, rho_dm=rho_chi,
+    )
+
+    beta_max = v_max / C_kmps
+    ER = np.linspace(
+        kinematics.ER_min(beta_max),
+        kinematics.ER_max(beta_max),
+        4001,
+    )
+    broadened_rate = rate.dRdER(ER=ER, num=20001)
+    integrated_rate = np.trapezoid(broadened_rate, ER)
+
+    # Leading-order, point-like rate per target nucleus (Dror Eq. 3.7).
+    leading_order_rate = (
+        (rho_chi / m_chi) * (C_kmps * 1.0e5) * interaction.sigma_A
+    )
+    np.testing.assert_allclose(
+        integrated_rate, leading_order_rate, rtol=3e-3, atol=0.0,
+    )
+
+
+def make_broadened_rate(nucleus=Ar40, m_chi=40.0e6, halo=None, rho_chi=0.4e9):
+    kinematics = VelocityBroadenedAbsorptionKinematics(
+        mX=m_chi, mT=nucleus.mass,
+    )
+    interaction = VelocityBroadenedFermionicAbsorptionInteraction(
+        wimp=WIMP(mass=m_chi, spin=0.5),
+        nucleus=nucleus,
+        kinematics=kinematics,
+        sigma_NC=2.0e-48,
+    )
+    halo = StandardHaloModel() if halo is None else halo
+    rate = RateCalculator(halo=halo, interaction=interaction, rho_dm=rho_chi)
+    return kinematics, interaction, rate
+
+
+@pytest.mark.parametrize("nucleus, m_chi", [(Ar40, 40.0e6), (Xe131, 100.0e6)])
+def test_velocity_broadened_absorption_eta_path_is_exact_for_shm(nucleus, m_chi):
+    """With the analytic SHM eta, dRdER equals Eq. (A.6) to rounding."""
+    rho_chi = 0.4e9
+    kinematics, interaction, rate = make_broadened_rate(
+        nucleus=nucleus, m_chi=m_chi, rho_chi=rho_chi,
+    )
+    halo = rate.halo
+    beta_max = halo.maximum_speed / C_kmps
+    ER = np.linspace(
+        kinematics.ER_min(beta_max), kinematics.ER_max(beta_max), 501,
+    )
+    actual = rate.dRdER(ER=ER)
+
+    q = np.sqrt(2.0 * nucleus.mass * ER)
+    p_nu = kinematics.p_nu_from_ER(ER)
+    v_min_kmps = kinematics.vmin_from_ER(ER) * C_kmps
+    eta_beta = C_kmps * halo.eta(v_min_kmps)
+    expected = (
+        (rho_chi / m_chi) * (C_kmps * 1.0e5) * interaction.sigma_A
+        * nucleus.mass * q / (2.0 * m_chi**2 * np.where(p_nu > 0, p_nu, 1.0))
+        * eta_beta
+    )
+    expected = np.where(p_nu > 0.0, expected, 0.0)
+
+    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=0.0)
+
+
+def test_velocity_broadened_absorption_eta_path_matches_speed_grid():
+    """The eta shortcut agrees with integrating dsigma_dER on a fine speed grid."""
+    kinematics, interaction, rate = make_broadened_rate()
+    halo = rate.halo
+    beta_max = halo.maximum_speed / C_kmps
+    ER = np.linspace(
+        kinematics.ER_min(beta_max), kinematics.ER_max(beta_max), 201,
+    )
+    eta_path = rate.dRdER(ER=ER)
+
+    v = halo.integration_grid(vmin=1e-6, num=40001)
+    dsigma = interaction.dsigma_dER(v=v / C_kmps, ER=ER)
+    integral = np.trapezoid(v[:, None] * halo.speed_pdf(v)[:, None] * dsigma,
+                            v, axis=0)
+    grid_path = rate.wimp_number_density * integral * 1.0e5
+
+    # Compare in the bulk of the line, where the step at v_min is
+    # resolved well by the grid; the tails converge only as 1/num.
+    bulk = eta_path > 0.1 * eta_path.max()
+    np.testing.assert_allclose(grid_path[bulk], eta_path[bulk], rtol=2e-4)
+    np.testing.assert_allclose(
+        np.trapezoid(grid_path, ER), np.trapezoid(eta_path, ER), rtol=2e-4,
+    )
+
+
+@pytest.mark.parametrize("m_chi", [40.0e6, 200.0e6])
+def test_velocity_broadened_absorption_expected_counts_resolve_line(m_chi):
+    """Default expected_counts resolves the narrow broadened line."""
+    kinematics, interaction, rate = make_broadened_rate(m_chi=m_chi)
+    rate = RateCalculator(
+        halo=rate.halo, interaction=interaction, rho_dm=rate.rho_dm,
+        detector=IdealDetector(nucleus=Ar40, mass_kg=2.0, exposure_days=3.0),
+    )
+    beta_max = rate.halo.maximum_speed / C_kmps
+    ER = np.linspace(
+        kinematics.ER_min(beta_max), kinematics.ER_max(beta_max), 20001,
+    )
+    reference = np.trapezoid(rate.dRdER(ER=ER), ER)
+
+    np.testing.assert_allclose(rate.expected_counts(), reference, rtol=1e-4)
+
+
+def test_velocity_broadened_absorption_eta_kernel_matches_dsigma():
+    """dsigma_dER is K(ER) theta(beta - beta_min) / beta^2."""
+    kinematics, interaction, _ = make_broadened_rate()
+    ER = np.linspace(kinematics.ER - 80.0, kinematics.ER + 80.0, 41)
+    beta = np.array([0.0, 1.0e-4, 1.0e-3, 2.0e-3])
+    kernel, beta_min = interaction.eta_kernel(ER)
+    dsigma = interaction.dsigma_dER(v=beta, ER=ER)
+
+    np.testing.assert_array_equal(dsigma[0], 0.0)
+    for row, b in zip(dsigma[1:], beta[1:]):
+        expected = np.where(b >= beta_min, kernel / b**2, 0.0)
+        np.testing.assert_allclose(row, expected, rtol=1e-14, atol=0.0)
 
 
 def test_fermionic_absorption_dror_darkside_sigma_nc_at_40_mev():

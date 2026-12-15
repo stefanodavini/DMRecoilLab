@@ -69,7 +69,7 @@ from src.detectors.detectors import BaseDetector
 from src.halo.base_halo_distribution import IsotropicSpeedDistribution
 from src.interactions.base_interaction_model import InteractionModel
 from src.kinematics.scattering_kinematics import ScatteringKinematics
-from src.utils.constants import CM_TO_M, KM_TO_M, LOCAL_DM_DENSITY_GeV_cm3
+from src.utils.constants import C_kmps, CM_TO_M, KM_TO_M, LOCAL_DM_DENSITY_GeV_cm3
 from src.utils.conversions import convert_from_kmps_to_beta, convert_from_beta_to_kmps
 
 rho_dm_eV_cm3 = 1e9 * LOCAL_DM_DENSITY_GeV_cm3
@@ -149,6 +149,13 @@ class RateCalculator:
         yielding the expected differential event spectrum
         for the detector configuration.
 
+        If the interaction provides ``eta_kernel(ER)``, returning
+        ``(K, beta_min)`` such that
+        ``dsigma/dER = K(ER) * theta(beta - beta_min(ER)) / beta**2``,
+        the speed integral is evaluated as ``K * c**2 * eta(vmin)``
+        through ``halo.eta``, and ``num`` is ignored. This avoids the
+        discretization error of the step at ``vmin`` on the speed grid.
+
         Examples
         --------
         mass_kg=1
@@ -158,27 +165,19 @@ class RateCalculator:
         in the given mass * exposure.
         """
 
-        beta_min = self.interaction.scattering_kinematics.threshold_speed
-        vmin = convert_from_beta_to_kmps(beta=beta_min)
-        vmin = max(1e-6, vmin)  # avoids possible division by zero
-        v = self.halo.integration_grid(vmin=vmin, num=num)
-
-        if len(v) == 0:
-            warnings.warn("Empty speed integration grid.",
-                          RuntimeWarning)
-            return np.zeros_like(ER, dtype=float)
-
-        gv = self.halo.speed_pdf(v)
-
-        # note: dsigma_dER accepts v in units c=1
-        beta = convert_from_kmps_to_beta(v)
-
-        # dsigma/dER, in cm^2 / eV
-        dsigma = self.interaction.dsigma_dER(ER=ER, v=beta)
-
-        # integral <v dsigma/dE>
-        integrand = (v[:, None] * gv[:, None] * dsigma)
-        integral = np.trapezoid(integrand, v, axis=0)
+        eta_kernel = getattr(self.interaction, "eta_kernel", None)
+        if callable(eta_kernel):
+            # Factorized cross section K(ER) theta(beta-beta_min)/beta^2:
+            # the speed integral is the halo integral eta(vmin), evaluated
+            # without the speed grid (``num`` is not used).
+            kernel, beta_min_ER = eta_kernel(ER)
+            vmin_ER = convert_from_beta_to_kmps(beta=beta_min_ER)
+            # integral of v g(v) K c^2/v^2 dv = K c^2 eta(vmin), in km/s cm^2/eV
+            integral = kernel * C_kmps**2 * self.halo.eta(vmin_ER)
+        else:
+            integral = self._speed_integral_on_grid(ER=ER, num=num)
+            if integral is None:
+                return np.zeros_like(ER, dtype=float)
 
         # note: currently n <v dsigma/dE>
         # would have units cm^-3 * km/s * cm^2/eV
@@ -203,6 +202,34 @@ class RateCalculator:
         time_s = self.detector.exposure_seconds
         return nt * time_s * spectrum
 
+
+    def _speed_integral_on_grid(self, ER: NDArray, num: int):
+        """
+        Integral of v g(v) dsigma/dER over the halo speed grid,
+        in km/s * cm^2/eV. Returns None if the speed grid is empty.
+        """
+        beta_min = self.interaction.scattering_kinematics.threshold_speed
+        vmin = convert_from_beta_to_kmps(beta=beta_min)
+        vmin = max(1e-6, vmin)  # avoids possible division by zero
+        v = self.halo.integration_grid(vmin=vmin, num=num)
+
+        if len(v) == 0:
+            warnings.warn("Empty speed integration grid.",
+                          RuntimeWarning)
+            return None
+
+        gv = self.halo.speed_pdf(v)
+
+        # note: dsigma_dER accepts v in units c=1
+        beta = convert_from_kmps_to_beta(v)
+
+        # dsigma/dER, in cm^2 / eV
+        dsigma = self.interaction.dsigma_dER(ER=ER, v=beta)
+
+        # integral <v dsigma/dE>
+        integrand = (v[:, None] * gv[:, None] * dsigma)
+        integral = np.trapezoid(integrand, v, axis=0)
+        return integral
 
     def integrated_rate_above_energy(self, ER: NDArray,
                                      num=1000) -> NDArray:
@@ -448,7 +475,10 @@ class RateCalculator:
         -----
         A recoil-energy grid is constructed internally
         between zero recoil energy and the maximum
-        kinematically accessible recoil energy.
+        kinematically accessible recoil energy, refined
+        with ``num`` extra points over the kinematic
+        support when it lies away from zero (e.g.
+        velocity-broadened absorption lines).
 
         Detector-response effects such as thresholds,
         finite energy resolution, and acceptance are
@@ -467,10 +497,34 @@ class RateCalculator:
         # through the detector-response model and may
         # interact with energy smearing.
 
-        ER = np.linspace(0., self.ER_integration_max, num=num)
+        ER = self._counts_energy_grid(num=num)
         integrated_counts = self.integrated_rate_above_energy(ER)
 
         return integrated_counts[0]
+
+    def _counts_energy_grid(self, num: int) -> NDArray:
+        """
+        Recoil-energy grid used by ``expected_counts``.
+
+        A uniform grid from zero to ``ER_integration_max`` is
+        combined with ``num`` points spanning the kinematic
+        support [ER_min, ER_max] at the halo maximum speed,
+        when that support does not start at zero.
+
+        For spectra confined to a narrow band far from zero,
+        such as velocity-broadened absorption lines, the
+        uniform grid alone would place only a few points
+        on the line. Elastic spectra (ER_min = 0) keep the
+        uniform grid unchanged.
+        """
+        ER = np.linspace(0., self.ER_integration_max, num=num)
+
+        ER_low, ER_high = self.ER_min, self.ER_max
+        if np.isfinite(ER_low) and np.isfinite(ER_high) and 0. < ER_low <= ER_high:
+            band = np.linspace(ER_low, ER_high, num=num)
+            ER = np.union1d(ER, band)
+
+        return ER
 
     def expected_cross_section_from_counts(self,
                                            counts: float,
@@ -572,6 +626,18 @@ class RateCalculator:
         WIMP mass in eV.
         """
         return self.wimp.mass
+
+    @property
+    def ER_min(self) -> float:
+        """
+        Minimum recoil energy kinematically
+        accessible for the fastest WIMPs in
+        the halo model.
+        """
+        vmax = self.halo.maximum_speed
+        beta = convert_from_kmps_to_beta(vmax)
+
+        return float(self.scattering_kinematics.ER_min(beta))
 
     @property
     def ER_max(self) -> float:

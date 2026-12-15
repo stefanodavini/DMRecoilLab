@@ -1,7 +1,9 @@
 """
-Coherent, monochromatic neutral-current fermionic DM absorption.
+Coherent neutral-current fermionic DM absorption.
 
-For chi + A -> nu + A, this module implements
+For chi + A -> nu + A, this module provides a monochromatic leading-order
+model and a velocity-broadened model following Appendix A of Dror et al.
+The monochromatic model implements
 
     E_abs = m_chi^2 / (2 * (m_A + m_chi)),
     q_abs = m_chi * sqrt(1 / (1 + m_chi / m_A))
@@ -18,8 +20,8 @@ there is no additional nuclear-mass rescaling.
 
 response(q) is the product of the nuclear and propagator responses.
 FormFactor.response already contains F(q)**2 and must not be squared again.
-For a normalized halo, multiplication by the physical flux in RateCalculator
-gives an integrated rate per nucleus of
+For the monochromatic model, multiplication by the physical flux in
+RateCalculator gives an integrated rate per nucleus of
 
     (rho_chi/m_chi) * c * sigma_NC * A^2 * response(q_abs).
 
@@ -37,9 +39,10 @@ J. A. Dror, G. Elor and R. McGehee,
 Journal of High Energy Physics, JHEP 02 (2020) 134.
 DOI: 10.1007/JHEP02(2020)134.
 arXiv:1908.10861v2 [hep-ph], Eqs. (3.4)-(3.8).
-The implementation retains only the leading monochromatic, coherent
-isoscalar contribution for non-relativistic DM and a massless neutrino.
-Velocity broadening and incoherent absorption are excluded.
+Both implementations assume coherent isoscalar absorption and a massless
+neutrino. The monochromatic model neglects velocity broadening; the broadened
+model includes the leading velocity-dependent kinematic correction in the
+heavy-target approximation ``m_chi << m_A``. Incoherent absorption is excluded.
 """
 
 import numpy as np
@@ -48,7 +51,10 @@ from numpy.typing import NDArray
 from src.interactions.base_interaction_model import InteractionModel
 from src.interactions.particles import WIMP
 from src.interactions.propagators import Propagator
-from src.kinematics.absorption_kinematics import AbsorptionKinematics
+from src.kinematics.absorption_kinematics import (
+    AbsorptionKinematics,
+    VelocityBroadenedAbsorptionKinematics,
+)
 from src.nuclei.base_nuclear_response import NuclearResponse
 from src.nuclei.nucleus import Nucleus
 
@@ -194,3 +200,127 @@ class FermionicAbsorptionInteraction(InteractionModel):
         """
         return self.nucleus.A**2 * self.sigma_NC
 
+
+class VelocityBroadenedFermionicAbsorptionInteraction(
+    FermionicAbsorptionInteraction
+):
+    """Velocity-broadened coherent fermionic DM absorption.
+
+    Implements the angle-integrated, leading-velocity rate kernel used in
+    Dror et al., Appendix A, Eq. (A.6), under ``m_chi << m_A``. The parent
+    monochromatic interaction remains available as a separate model.
+
+    The framework rate calculator integrates ``v * d_sigma/dER`` over its
+    normalized speed distribution. Therefore this class supplies a
+    differential cross section proportional to ``1/beta**2`` with the
+    per-recoil kinematic prefactor and the ``v_min(ER)`` mask. After the
+    speed integration, this gives the ``integral g(v)/v`` halo factor in
+    Eq. (A.6).
+
+    Parameters are the same as for ``FermionicAbsorptionInteraction``, but
+    ``kinematics`` must be a ``VelocityBroadenedAbsorptionKinematics``.
+    """
+
+    def __init__(
+        self,
+        *,
+        wimp: WIMP,
+        nucleus: Nucleus,
+        kinematics: VelocityBroadenedAbsorptionKinematics,
+        sigma_NC: float = 1e-40,
+        nuclear_response: NuclearResponse | None = None,
+        propagator: Propagator | None = None,
+    ) -> None:
+        if not isinstance(kinematics, VelocityBroadenedAbsorptionKinematics):
+            raise TypeError(
+                "Velocity-broadened absorption requires "
+                "VelocityBroadenedAbsorptionKinematics."
+            )
+        super().__init__(
+            wimp=wimp,
+            nucleus=nucleus,
+            kinematics=kinematics,
+            sigma_NC=sigma_NC,
+            nuclear_response=nuclear_response,
+            propagator=propagator,
+        )
+
+    def eta_kernel(self, ER: NDArray) -> tuple[NDArray, NDArray]:
+        """Return the speed-independent factorization of ``dsigma_dER``.
+
+        The broadened cross section factorizes as
+
+            d_sigma/dER(beta, ER) = K(ER) * theta(beta - beta_min(ER)) / beta^2,
+
+        so the speed integral performed by ``RateCalculator`` reduces to
+        the halo integral ``eta(v_min)`` of Dror et al., Eq. (A.6).
+
+        Parameters
+        ----------
+        ER : ndarray, shape (NER,)
+            Finite, non-negative, strictly increasing recoil energies in eV.
+
+        Returns
+        -------
+        K : ndarray, shape (NER,)
+            ``sigma_A * response(q) * m_A*q / (2*m_chi^2*p_nu)``, in cm^2/eV.
+            Zero where ``p_nu`` or ``ER`` is not positive.
+        beta_min : ndarray, shape (NER,)
+            Minimum incident speed, Eq. (A.3), in units of c.
+        """
+        _, ER = self._convert_validate_v_ER(v=np.array([0.0]), ER=ER)
+
+        q = self.kin.q_from_ER(ER)
+        p_nu = self.kin.p_nu_from_ER(ER)
+        beta_min = self.kin.vmin_from_ER(ER)
+        response = self.momentum_transfer_response(ER=ER)
+
+        safe_p_nu = np.where(p_nu > 0.0, p_nu, 1.0)
+        kernel = (
+            self.sigma_A
+            * response
+            * self.nucleus.mass
+            * q
+            / (2.0 * self.wimp.mass**2 * safe_p_nu)
+        )
+        allowed = (p_nu > 0.0) & (ER > 0.0)
+        kernel = np.nan_to_num(np.where(allowed, kernel, 0.0),
+                               nan=0.0, posinf=0.0, neginf=0.0)
+        return kernel, beta_min
+
+    def dsigma_dER(self, v: NDArray, ER: NDArray) -> NDArray:
+        """Evaluate the continuous differential cross section.
+
+        Parameters
+        ----------
+        v : ndarray, shape (Nv,)
+            Incoming speeds ``beta = v/c``.
+        ER : ndarray, shape (NER,)
+            Recoil energies in eV.
+
+        Returns
+        -------
+        ndarray, shape (Nv, NER)
+            Differential cross section in cm^2/eV. Recoils requiring a
+            speed larger than the corresponding row speed are zeroed.
+
+        Notes
+        -----
+        The kernel is
+
+            d_sigma/dER = sigma_A * response(q) *
+                [m_A*q/(2*m_chi^2*p_nu)] / beta^2,
+
+        where ``q = sqrt(2*m_A*ER)`` and ``p_nu`` and ``v_min`` follow
+        Dror et al., Appendix A. The halo average in ``RateCalculator`` then
+        supplies ``integral_{v>v_min} g(v)/v dv``. ``RateCalculator`` uses
+        ``eta_kernel`` instead, which evaluates that integral exactly;
+        this method is kept for the generic speed-grid path and cross-checks.
+        """
+        v, ER = self._convert_validate_v_ER(v=v, ER=ER)
+        kernel, beta_min = self.eta_kernel(ER)
+
+        safe_beta = np.where(v > 0.0, v, np.inf)
+        dsigma = kernel[None, :] / safe_beta[:, None]**2
+        allowed = v[:, None] >= beta_min[None, :]
+        return np.where(allowed, dsigma, 0.0)
