@@ -1,12 +1,25 @@
 """
 Dark matter absorption kinematics: chi + N -> nu + N.
 
-Assumes a non-relativistic target nucleus and a relativistic,
-massless outgoing neutrino. Neglects DM velocity broadening.
+Implemented models
+------------------
+AbsorptionKinematics
+    Monochromatic absorption without velocity broadening: a single
+    recoil energy, for a non-relativistic target nucleus and a
+    relativistic, massless outgoing neutrino (Dror et al., Eq. (3.4)).
 
-VelocityBroadenedAbsorptionKinematics instead includes velocity broadening,
-through the exact relativistic two-body kinematics of
-RelativisticInelasticKinematics with a small effective neutrino mass.
+VelocityBroadenedAbsorptionKinematics
+    Absorption with velocity broadening: speed-dependent recoil bounds
+    from the exact relativistic two-body kinematics of
+    RelativisticInelasticKinematics, with a small effective neutrino mass
+    (Dror et al., Appendix A, Eq. (A.3) at O(v)).
+
+Units
+-----
+mass     -> eV
+energy   -> eV
+momentum -> eV
+velocity -> c = 1
 """
 
 import numpy as np
@@ -123,12 +136,14 @@ class VelocityBroadenedAbsorptionKinematics(RelativisticInelasticKinematics):
 
     Notes
     -----
-    Effective neutrino mass. RelativisticInelasticKinematics requires a
-    strictly positive final-state mass, so the massless neutrino is
-    replaced by m_nu_eff. For m_nu_eff << mX the bounds do not depend on
-    its value: from 1e-3 eV to 10 eV they agree within 1e-6 eV for
-    mX = 40 MeV on Ar40 (see tests). Keep m_nu_eff many orders of
-    magnitude below mX.
+    Effective neutrino mass. A non-zero neutrino mass is needed to reuse
+    the existing RelativisticInelasticKinematics implementation,
+    which requires a strictly positive final-state mass.
+    For m_nu_eff << mX the ER bounds do not depend on the neutrino mass.
+    ER bounds agree within 1e-6 eV for m_nu_eff in the range 1e-3 eV to 10 eV,
+    at mX = 40 MeV on Ar40 (see tests).
+    Keep m_nu_eff several orders of magnitude below mX
+    in order to numerically preserve the massless neutrino approximation.
 
     Relation to Eq. (A.3). The exact bounds include relativistic and
     finite-recoil corrections beyond O(v). For mX = 40 MeV on Ar40 they
@@ -139,12 +154,6 @@ class VelocityBroadenedAbsorptionKinematics(RelativisticInelasticKinematics):
     every speed 0 <= v < 1 is allowed. Inherited conventions apply:
     vmin_from_ER(0) is inf (zero transfer cannot absorb the DM mass),
     and q_from_ER uses the relativistic q = sqrt(ER (ER + 2 mT)).
-
-    Units:
-        mass      -> eV
-        energy    -> eV
-        momentum  -> eV
-        velocity  -> c = 1
 
     Reference
     _________

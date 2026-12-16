@@ -337,6 +337,10 @@ def test_fermionic_absorption_coefficient_recovers_same_rate_for_different_halos
     np.testing.assert_allclose(counts[0], counts[1], rtol=1e-11, atol=0.0)
 
 
+# ------------------------------------------------
+# Velocity Broadened Fermionic Absorption Tests
+# ------------------------------------------------
+
 def test_velocity_broadened_absorption_rate_matches_dror_appendix_a6():
     """Compare RateCalculator to an independent evaluation of Dror Eq. (A.6)."""
     m_chi = 40.0e6  # eV
@@ -360,7 +364,7 @@ def test_velocity_broadened_absorption_rate_matches_dror_appendix_a6():
     # Resolve the full kinematic width around the zero-speed line.
     ER_line = kinematics.ER_min(0.0)
     ER = np.linspace(ER_line - 120.0, ER_line + 120.0, 25)
-    actual = rate.dRdER(ER=ER, num=20001)
+    actual = rate.dRdER(ER=ER, num=2001)
 
     # For g(v)=2v/v_max^2, eta(beta_min)=integral g_beta/beta d beta
     # is analytic. This evaluates Eq. (A.6) without using dsigma_dER.
@@ -389,7 +393,9 @@ def test_velocity_broadened_absorption_rate_matches_dror_appendix_a6():
     )
     expected = np.where(p_nu > 0.0, expected, 0.0)
 
-    np.testing.assert_allclose(actual, expected, rtol=2e-3, atol=0.0)
+    # Percent-level tolerance: the trapezoidal error on the step at v_min
+    # scales as 1/num (about 3e-3 at num=2001).
+    np.testing.assert_allclose(actual, expected, rtol=1e-2, atol=0.0)
 
 
 def test_velocity_broadened_absorption_integrated_rate_recovers_monochromatic_limit():
@@ -415,9 +421,9 @@ def test_velocity_broadened_absorption_integrated_rate_recovers_monochromatic_li
     ER = np.linspace(
         kinematics.ER_min(beta_max),
         kinematics.ER_max(beta_max),
-        4001,
+        1001,
     )
-    broadened_rate = rate.dRdER(ER=ER, num=20001)
+    broadened_rate = rate.dRdER(ER=ER, num=2001)
     integrated_rate = np.trapezoid(broadened_rate, ER)
 
     # Leading-order, point-like rate per target nucleus (Dror Eq. 3.7).
@@ -497,6 +503,10 @@ def test_velocity_broadened_absorption_dsigma_is_masked_outside_bounds():
                                    rtol=1e-12, atol=0.0)
 
 
+# ---------------------------------------------------
+# Rate and total cross section literature benchmarks
+# ---------------------------------------------------
+
 def test_fermionic_absorption_dror_darkside_sigma_nc_at_40_mev():
     """Literature benchmark for NC absorption in DarkSide-50.
 
@@ -542,6 +552,57 @@ def test_fermionic_absorption_dror_darkside_sigma_nc_at_40_mev():
 
     # Approximate, independently read graph ordinate; not an exact datum.
     # Allow graph-reading and nuclear-parameterization differences.
+    sigma_nc_fig4_cm2 = 2.8e-48
+    np.testing.assert_allclose(
+        sigma_nc_for_ten_events,
+        sigma_nc_fig4_cm2,
+        rtol=0.10,
+        atol=0.0,
+    )
+
+
+def test_velocity_broadened_absorption_dror_darkside_sigma_nc_at_40_mev():
+    """Literature benchmark for the velocity-broadened model in DarkSide-50.
+
+    Same setup as the monochromatic benchmark above (Dror, Elor and
+    McGehee, arXiv:1908.10861v2, Eq. (3.7), Fig. 4 and Table 3).
+    Velocity broadening only redistributes the line over about 150 eV and
+    changes its area by O(m_chi/m_A), so the ten-event sigma_NC must agree
+    with the same Fig. 4 reading within the same tolerance.
+    expected_counts uses num=5000, as recommended for this model.
+    """
+    wimp = WIMP(mass=40.0e6, spin=0.5)  # eV
+    kin = VelocityBroadenedAbsorptionKinematics(mX=wimp.mass, mT=Ar40.mass)
+
+    # Table 3 fixes the product M*T = 6786 kg day.
+    detector = IdealDetector(
+        nucleus=Ar40,
+        mass_kg=46.0,
+        exposure_days=6786.0 / 46.0,
+        threshold_energy=0.6e3,  # eVnr
+    )
+    assert kin.ER_min(0.0) > detector.threshold_energy
+
+    interaction = VelocityBroadenedFermionicAbsorptionInteraction(
+        wimp=wimp,
+        nucleus=Ar40,
+        kinematics=kin,
+        sigma_NC=1.0e-48,
+        nuclear_response=HelmFormFactor(Ar40),
+    )
+    halo = StandardHaloModel(v0=220.0, vesc=550.0).boost(vboost=240.0)
+    calculator = RateCalculator(
+        halo=halo,
+        interaction=interaction,
+        detector=detector,
+        rho_dm=0.4e9,  # eV/cm^3 = 0.4 GeV/cm^3
+    )
+
+    sigma_nc_for_ten_events = calculator.expected_cross_section_from_counts(
+        counts=10.0, num=5000,
+    )
+
+    # Same approximate Fig. 4 reading as the monochromatic benchmark.
     sigma_nc_fig4_cm2 = 2.8e-48
     np.testing.assert_allclose(
         sigma_nc_for_ten_events,

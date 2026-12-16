@@ -1,45 +1,49 @@
 """
-Coherent, monochromatic neutral-current fermionic DM absorption.
+Coherent neutral-current fermionic DM absorption,
 
-For chi + A -> nu + A, this module implements
+    chi + A -> nu + A.
 
-    E_abs = m_chi^2 / (2 * (m_A + m_chi)),
-    q_abs = m_chi * sqrt(1 / (1 + m_chi / m_A))
-    d_sigma_A/d_ER = sigma_NC * A^2 * response(q_abs)
-                    * delta(E_R - E_abs) / beta.
+Implemented models
+------------------
+FermionicAbsorptionInteraction
+    Monochromatic fermionic DM absorption, without velocity broadening
+    (Dror et al., Eqs. (3.4)-(3.8)).
 
+VelocityBroadenedFermionicAbsorptionInteraction
+    Fermionic DM absorption combining the O(v) differential cross section
+    of Dror et al., Appendix A, with exact relativistic recoil bounds.
+    It is the more accurate of the two models.
+
+Common conventions
+------------------
 The input sigma_NC is Dror's target-independent per-nucleon coefficient
 sigma_NC = m_chi^2 / (4*pi*Lambda**4), converted to cm^2.
 It is the velocity-weighted coefficient beta*sigma_NC for a point-like nucleon,
 not a velocity-independent physical cross section.
 The sigma_reference property returns sigma_NC.
-The coherent factor A**2 is applied once, inside this class;
+The coherent factor A**2 is applied once, inside each class;
 there is no additional nuclear-mass rescaling.
 
 response(q) is the product of the nuclear and propagator responses.
 FormFactor.response already contains F(q)**2 and must not be squared again.
+The detector supplies the number of target nuclei and exposure time.
+
+Both models neglect incoherent absorption on single nucleons and assume
+non-relativistic DM and a massless neutrino.
+
+Monochromatic model
+-------------------
+At leading order the recoil energy is fixed,
+
+    E_abs = m_chi^2 / (2 * (m_A + m_chi)),
+    q_abs = m_chi * sqrt(1 / (1 + m_chi / m_A)),
+    d_sigma_A/d_ER = sigma_NC * A^2 * response(q_abs)
+                    * delta(E_R - E_abs) / beta.
+
 For a normalized halo, multiplication by the physical flux in RateCalculator
 gives an integrated rate per nucleus of
 
     (rho_chi/m_chi) * c * sigma_NC * A^2 * response(q_abs).
-
-The detector supplies the number of target nuclei and exposure time.
-
-Units
------
-Mass, recoil energy and momentum: eV (c=1). Speed input: beta=v/c.
-sigma_NC: cm^2. Differential cross section: cm^2/eV.
-
-References
-----------
-J. A. Dror, G. Elor and R. McGehee,
-"Absorption of Fermionic Dark Matter by Nuclear Targets",
-Journal of High Energy Physics, JHEP 02 (2020) 134.
-DOI: 10.1007/JHEP02(2020)134.
-arXiv:1908.10861v2 [hep-ph], Eqs. (3.4)-(3.8).
-FermionicAbsorptionInteraction retains only the leading monochromatic,
-coherent isoscalar contribution for non-relativistic DM and a massless
-neutrino. Velocity broadening and incoherent absorption are excluded.
 
 Velocity-broadened model
 ------------------------
@@ -50,6 +54,23 @@ halo average broadens the monochromatic line into a continuous spectrum.
 It uses the same sigma_NC normalization and the same nuclear and propagator
 responses as the monochromatic model, with
 VelocityBroadenedAbsorptionKinematics.
+
+Units
+-----
+mass       -> eV
+energy     -> eV
+momentum   -> eV
+velocity   -> c = 1
+sigma_NC   -> cm^2
+dsigma/dER -> cm^2/eV
+
+References
+----------
+J. A. Dror, G. Elor and R. McGehee,
+"Absorption of Fermionic Dark Matter by Nuclear Targets",
+Journal of High Energy Physics, JHEP 02 (2020) 134.
+DOI: 10.1007/JHEP02(2020)134.
+arXiv:1908.10861v2 [hep-ph], Eqs. (3.4)-(3.8) and Appendix A.
 
 Examples
 --------
@@ -324,6 +345,9 @@ class VelocityBroadenedFermionicAbsorptionInteraction(InteractionModel):
 
     up to O(m_chi/m_A) corrections (about -1.5 m_chi/m_A for a
     point-like nucleus, e.g. -0.16% at 40 MeV on Ar40).
+    This difference is a physical-model effect, not a numerical error:
+    it is the accuracy of the leading-order monochromatic model.
+    The velocity-broadened model is the more accurate of the two.
 
     Numerical integration. The line is narrow (about 150 eV wide at
     m_chi = 40 MeV on Ar40, for the standard halo) and dsigma/dER jumps
@@ -333,17 +357,10 @@ class VelocityBroadenedFermionicAbsorptionInteraction(InteractionModel):
     halo integral tends to zero.
 
     With this model, call RateCalculator.expected_counts with num=5000.
-    The default num=500 puts only a few ER points on the line and biases
-    the counts by about 1.4% (checked at m_chi = 40 and 200 MeV on Ar40).
-    With num=5000 the bias is about 1e-5.
-
-    Units:
-        mass      -> eV
-        energy    -> eV
-        momentum  -> eV
-        velocity  -> c = 1
-        sigma_NC  -> cm^2
-        dsigma/dER -> cm^2/eV
+    The default num=500 puts only a few ER points on the line, and the
+    counts depend on where the line falls on the grid: the bias reaches
+    about 1.5% (standard halo, m_chi = 40 and 200 MeV on Ar40).
+    With num=5000 it stays below 1e-3.
 
     References
     ----------
