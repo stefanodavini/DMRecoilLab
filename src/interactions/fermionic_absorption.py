@@ -12,14 +12,16 @@ FermionicAbsorptionInteraction
 VelocityBroadenedFermionicAbsorptionInteraction
     Fermionic DM absorption combining the O(v) differential cross section
     of Dror et al., Appendix A, with exact relativistic recoil bounds.
-    It is the more accurate of the two models.
+    Includes leading-order velocity broadening beyond the monochromatic
+    approximation.
 
 Common conventions
 ------------------
 The input sigma_NC is Dror's target-independent per-nucleon coefficient
 sigma_NC = m_chi^2 / (4*pi*Lambda**4), converted to cm^2.
-It is the velocity-weighted coefficient beta*sigma_NC for a point-like nucleon,
-not a velocity-independent physical cross section.
+sigma_NC is the velocity-independent per-nucleon normalization coefficient
+defined by Dror et al. It is not the physical absorption cross section
+at a specified incoming velocity.
 The sigma_reference property returns sigma_NC.
 The coherent factor A**2 is applied once, inside each class;
 there is no additional nuclear-mass rescaling.
@@ -338,6 +340,15 @@ class VelocityBroadenedFermionicAbsorptionInteraction(InteractionModel):
     Grid validation and kinematic masking follow InteractionModel.
     At v=0 the differential cross section is assigned zero, as in SI.
 
+    Approximate kernel and exact bounds. The kernel sets recoils with
+    p_nu^2 <= 0 (Eq. A.4) to zero. This guard never acts inside the
+    exact bounds, where p_nu is close to m_chi (p_nu^2 > 0.99 m_chi^2
+    up to beta = 0.01 for m_chi = 40-200 MeV on Ar40 and Xe131; see
+    tests), so it introduces no exclusion. The only difference between
+    the exact bounds and those of Eq. (A.3) is at the spectral edges:
+    about 0.06 eV on a 150 eV wide line (40 MeV, Ar40) and about 2 eV on
+    a 3.8 keV wide line (200 MeV, Ar40), for the standard halo.
+
     Monochromatic limit. Integrating the rate over ER gives the
     leading-order rate of FermionicAbsorptionInteraction (Eq. 3.7),
 
@@ -414,6 +425,7 @@ class VelocityBroadenedFermionicAbsorptionInteraction(InteractionModel):
 
         Recoils outside [ER_min(v), ER_max(v)] of the kinematics,
         recoils with p_nu <= 0, and the row at v=0 are returned as zero.
+        The p_nu guard never acts inside the exact bounds.
 
         Parameters
         ----------

@@ -463,23 +463,32 @@ def test_velocity_broadened_absorption_requires_broadened_kinematics():
         )
 
 
-def test_velocity_broadened_absorption_kinematics_line_and_effective_mass():
-    """v=0 gives the monochromatic line; bounds do not depend on m_nu_eff."""
-    m_chi = 40.0e6
-    monochromatic = AbsorptionKinematics(mX=m_chi, mT=Ar40.mass)
-    beta = np.array([0.0, 1.0e-4, 1.0e-3, 2.6e-3])
-    bounds = []
-    for m_nu_eff in (1.0e-3, 0.1, 10.0):
-        kinematics = VelocityBroadenedAbsorptionKinematics(
-            mX=m_chi, mT=Ar40.mass, m_nu_eff=m_nu_eff,
-        )
-        line = np.array([kinematics.ER_min(0.0), kinematics.ER_max(0.0)])
-        np.testing.assert_allclose(line, monochromatic.ER, rtol=1e-12)
-        assert kinematics.threshold_speed == 0.0
-        bounds.append(np.concatenate(kinematics.ER_bounds(beta)))
+@pytest.mark.parametrize("sigma", [-1e-40, np.nan, np.inf, -np.inf])
+def test_velocity_broadened_absorption_invalid_sigma_nc_raises(sigma):
+    with pytest.raises(ValueError, match="Reference cross section"):
+        make_broadened_interaction(sigma_NC=sigma)
 
-    for other in bounds[1:]:
-        np.testing.assert_allclose(other, bounds[0], rtol=0.0, atol=1e-6)
+
+def test_velocity_broadened_absorption_kinematics_line_and_effective_mass():
+    """v=0 gives the monochromatic line; bounds do not depend on m_nu_eff.
+
+    Checked for two targets and two DM masses, including m_chi = 200 MeV.
+    """
+    beta = np.array([0.0, 1.0e-4, 1.0e-3, 2.6e-3])
+    for nucleus, m_chi in ((Ar40, 40.0e6), (Ar40, 200.0e6), (Xe131, 200.0e6)):
+        monochromatic = AbsorptionKinematics(mX=m_chi, mT=nucleus.mass)
+        bounds = []
+        for m_nu_eff in (1.0e-3, 0.1, 10.0):
+            kinematics = VelocityBroadenedAbsorptionKinematics(
+                mX=m_chi, mT=nucleus.mass, m_nu_eff=m_nu_eff,
+            )
+            line = np.array([kinematics.ER_min(0.0), kinematics.ER_max(0.0)])
+            np.testing.assert_allclose(line, monochromatic.ER, rtol=1e-12)
+            assert kinematics.threshold_speed == 0.0
+            bounds.append(np.concatenate(kinematics.ER_bounds(beta)))
+
+        for other in bounds[1:]:
+            np.testing.assert_allclose(other, bounds[0], rtol=0.0, atol=1e-6)
 
 
 def test_velocity_broadened_absorption_dsigma_is_masked_outside_bounds():
@@ -501,6 +510,123 @@ def test_velocity_broadened_absorption_dsigma_is_masked_outside_bounds():
         np.testing.assert_array_equal(row[~inside], 0.0)
         np.testing.assert_allclose(row[inside], kernel[inside] / b**2,
                                    rtol=1e-12, atol=0.0)
+
+
+def test_velocity_broadened_absorption_finite_mass_correction_coefficient():
+    """Regression test for the O(m_chi/m_A) integrated-rate correction.
+
+    delta(m_chi) = R_broadened / R_mono - 1, with R_mono the leading-order
+    point-like rate of Dror Eq. (3.7). Expanding the line area of
+    Eq. (A.6) gives delta = -3/2 * x + O(x^2), with x = m_chi / m_A.
+    A linear fit of delta/x in x must extrapolate to -3/2 at x -> 0.
+    Residual O(v^2) terms (a few 1e-6 in delta) limit the accuracy at
+    the smallest masses, hence the percent-level tolerance.
+    """
+    rho_chi = 0.4e9  # eV/cm^3
+    v_max = 600.0  # km/s
+    beta_max = v_max / C_kmps
+    halo = TriangularSpeedHalo(v_max)
+
+    m_chi_values = np.array([25.0e6, 50.0e6, 100.0e6, 200.0e6])  # eV
+    x = m_chi_values / Ar40.mass
+    delta = []
+    for m_chi in m_chi_values:
+        kinematics, interaction = make_broadened_interaction(m_chi=m_chi)
+        rate = RateCalculator(
+            halo=halo, interaction=interaction, rho_dm=rho_chi,
+        )
+        ER = np.linspace(
+            kinematics.ER_min(beta_max), kinematics.ER_max(beta_max), 1001,
+        )
+        broadened_rate = np.trapezoid(rate.dRdER(ER=ER, num=2001), ER)
+        monochromatic_rate = (
+            (rho_chi / m_chi) * (C_kmps * 1.0e5) * interaction.sigma_A
+        )
+        delta.append(broadened_rate / monochromatic_rate - 1.0)
+    delta = np.array(delta)
+
+    assert np.all(delta < 0.0)
+    slope, coefficient = np.polyfit(x, delta / x, 1)
+    np.testing.assert_allclose(coefficient, -1.5, rtol=1e-2, atol=0.0)
+
+
+def test_velocity_broadened_absorption_p_nu_positive_inside_exact_bounds():
+    """The approximate p_nu^2 > 0 guard never excludes allowed recoils.
+
+    dsigma_dER sets the kernel to zero where Dror's p_nu^2 (Eq. A.4)
+    is not positive. For representative masses (40 and 200 MeV on Ar40,
+    200 MeV on Xe131), p_nu^2 is evaluated throughout the exact recoil
+    interval, up to beta = 0.01 (well above the galactic escape speed),
+    on two recoil grids (2001 and 20001 points).
+    No allowed recoil has p_nu^2 <= 0, so the extra cutoff removes no
+    part of the spectrum and its contribution to the integrated rate is
+    exactly zero; the minimum of p_nu^2 is stable under grid refinement.
+    """
+    beta = np.linspace(1.0e-5, 1.0e-2, 101)
+    for nucleus, m_chi in ((Ar40, 40.0e6), (Ar40, 200.0e6), (Xe131, 200.0e6)):
+        kinematics, interaction = make_broadened_interaction(
+            nucleus=nucleus, m_chi=m_chi,
+        )
+        min_p_nu_squared = []
+        for num_ER in (2001, 20001):
+            ER = np.linspace(
+                kinematics.ER_min(beta[-1]), kinematics.ER_max(beta[-1]),
+                num_ER,
+            )
+            allowed = interaction.kinematic_mask(v=beta, ER=ER)
+            assert np.any(allowed)
+
+            p_nu_squared = np.broadcast_to(
+                dror_p_nu(ER, m_chi, nucleus.mass)**2, allowed.shape,
+            )
+            excluded_by_guard = allowed & (p_nu_squared <= 0.0)
+            assert not np.any(excluded_by_guard)
+            min_p_nu_squared.append(np.min(p_nu_squared[allowed]))
+
+            dsigma = interaction.dsigma_dER(v=beta, ER=ER)
+            assert np.all(dsigma[allowed] > 0.0)
+            np.testing.assert_array_equal(dsigma[~allowed], 0.0)
+
+        assert min_p_nu_squared[0] > 0.99 * m_chi**2
+        np.testing.assert_allclose(min_p_nu_squared[1], min_p_nu_squared[0],
+                                   rtol=1e-3, atol=0.0)
+
+
+def test_velocity_broadened_absorption_expected_counts_converged_at_num_5000():
+    """expected_counts with the recommended num=5000 is converged.
+
+    Compared with num=10000 for 40 and 200 MeV on Ar40, for the standard
+    halo and the boosted halo of the DarkSide benchmark, with a Helm form
+    factor. Measured differences are below 5e-4.
+    """
+    detector = IdealDetector(
+        nucleus=Ar40, mass_kg=1.0, exposure_days=1.0,
+        threshold_energy=0.6e3,  # eVnr
+    )
+    halos = (
+        StandardHaloModel(),
+        StandardHaloModel(v0=220.0, vesc=550.0).boost(vboost=240.0),
+    )
+    for m_chi in (40.0e6, 200.0e6):
+        kinematics = VelocityBroadenedAbsorptionKinematics(
+            mX=m_chi, mT=Ar40.mass,
+        )
+        interaction = VelocityBroadenedFermionicAbsorptionInteraction(
+            wimp=WIMP(mass=m_chi, spin=0.5),
+            nucleus=Ar40,
+            kinematics=kinematics,
+            sigma_NC=1.0e-48,
+            nuclear_response=HelmFormFactor(Ar40),
+        )
+        for halo in halos:
+            rate = RateCalculator(
+                halo=halo, interaction=interaction, detector=detector,
+                rho_dm=0.4e9,
+            )
+            counts_5000 = rate.expected_counts(num=5000)
+            counts_10000 = rate.expected_counts(num=10000)
+            np.testing.assert_allclose(counts_5000, counts_10000,
+                                       rtol=1e-3, atol=0.0)
 
 
 # ---------------------------------------------------
