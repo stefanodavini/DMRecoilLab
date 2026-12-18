@@ -443,6 +443,13 @@ class RateCalculator:
 
         surv /= total
         cdf = 1.0 - surv
+
+        if not np.all(np.isfinite(cdf)):
+            raise RuntimeError("Non-finite recoil-energy CDF.")
+
+        if np.any(np.diff(cdf) < 0):
+            raise RuntimeError("Recoil-energy CDF is not monotonic.")
+
         u = rng.random(size)
 
         return np.interp(u, cdf, ER)
