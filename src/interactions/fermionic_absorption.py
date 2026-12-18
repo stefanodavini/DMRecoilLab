@@ -362,16 +362,16 @@ class VelocityBroadenedFermionicAbsorptionInteraction(InteractionModel):
 
     Numerical integration. The line is narrow (about 150 eV wide at
     m_chi = 40 MeV on Ar40, for the standard halo) and dsigma/dER jumps
-    from zero at v_min(ER). The speed grid (num in RateCalculator.dRdER)
-    and the ER grid must resolve it. The trapezoidal error on the step
-    scales as 1/num and is largest in the tails of the line, where the
-    halo integral tends to zero.
+    from zero at v_min(ER). The speed grid (num_v in RateCalculator.dRdER)
+    and the ER grid must resolve it.
+    The trapezoidal error on the step scales as 1/num_v and is largest
+    in the tails of the line, where the halo integral tends to zero.
 
-    With this model, call RateCalculator.expected_counts with num=5000.
-    The default num=500 puts only a few ER points on the line, and the
+    With this model, call RateCalculator.expected_counts with num_ER=5000.
+    The default num_ER=500 puts only a few ER points on the line, and the
     counts depend on where the line falls on the grid: the bias reaches
     about 1.5% (standard halo, m_chi = 40 and 200 MeV on Ar40).
-    With num=5000 it stays below 1e-3.
+    With num_ER=5000 it stays below 1e-3.
 
     References
     ----------

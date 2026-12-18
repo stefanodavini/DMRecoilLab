@@ -105,7 +105,9 @@ class RateCalculator:
 
         self._check_input()
 
-    def dRdER(self, ER: NDArray, num=1000) -> NDArray:
+    def dRdER(self,
+              ER: NDArray,
+              num_v : int = 1000) -> NDArray:
         """
         Differential recoil spectrum.
 
@@ -114,15 +116,14 @@ class RateCalculator:
         ER : NDArray
             Recoil-energy grid in eV.
 
-        num : int, optional
-            Number of speed samples used in the
-            numerical integration.
+        num_v : int, optional
+            Number of speed samples used in the numerical integration.
+            Defaults to 1000.
 
         Returns
         -------
         NDArray
-            Differential recoil spectrum evaluated on
-            ``ER``.
+            Differential recoil spectrum evaluated on ``ER``.
 
         Notes
         -----
@@ -158,10 +159,13 @@ class RateCalculator:
         in the given mass * exposure.
         """
 
+        if not isinstance(num_v, (int, np.integer)) or num_v < 2:
+            raise ValueError("num_v must be an integer >= 2.")
+
         beta_min = self.interaction.scattering_kinematics.threshold_speed
         vmin = convert_from_beta_to_kmps(beta=beta_min)
         vmin = max(1e-6, vmin)  # avoids possible division by zero
-        v = self.halo.integration_grid(vmin=vmin, num=num)
+        v = self.halo.integration_grid(vmin=vmin, num=num_v)
 
         if len(v) == 0:
             warnings.warn("Empty speed integration grid.",
@@ -204,8 +208,10 @@ class RateCalculator:
         return nt * time_s * spectrum
 
 
-    def integrated_rate_above_energy(self, ER: NDArray,
-                                     num=1000) -> NDArray:
+    def integrated_rate_above_energy(self,
+                                     ER: NDArray,
+                                     num_v : int = 1000
+                                     ) -> NDArray:
         """
         Integrated recoil rate above each recoil energy.
 
@@ -214,7 +220,7 @@ class RateCalculator:
         ER : ndarray
             Strictly increasing recoil-energy grid in eV.
 
-        num : int, optional
+        num_v : int, optional
             Number of speed samples used in the
             numerical integration.
 
@@ -252,14 +258,16 @@ class RateCalculator:
         if np.any(np.diff(ER) <= 0):
             raise ValueError("ER must be strictly increasing.")
 
-        rate = self.dRdER(ER=ER, num=num)
+        rate = self.dRdER(ER=ER, num_v=num_v)
 
         integral = cumulative_trapezoid(rate[::-1], -ER[::-1],
                                         initial=0.)[::-1]
 
         return integral
 
-    def normalized_spectrum(self, ER: NDArray, num=1000) -> NDArray:
+    def normalized_spectrum(self,
+                            ER: NDArray,
+                            num_v : int = 1000) -> NDArray:
         """
         Normalized recoil-energy probability density.
 
@@ -268,7 +276,7 @@ class RateCalculator:
         ER : NDArray
             Strictly increasing recoil-energy grid in eV.
 
-        num : int, optional
+        num_v : int, optional
             Number of speed samples used in the velocity
             integration.
 
@@ -308,7 +316,7 @@ class RateCalculator:
         """
         ER = np.asarray(ER)
 
-        norm = self.integrated_rate_above_energy(ER=ER, num=num)[0]
+        norm = self.integrated_rate_above_energy(ER=ER, num_v=num_v)[0]
 
         if not np.isfinite(norm):
             raise RuntimeError(f"Non-finite normalization: {norm}")
@@ -319,11 +327,13 @@ class RateCalculator:
         if norm == 0:
             return np.zeros_like(ER)
 
-        return self.dRdER(ER=ER, num=num) / norm
+        return self.dRdER(ER=ER, num_v=num_v) / norm
 
     def interpolate_normalized_spectrum(self,
                                         ER : NDArray,
-                                        num=500) -> NDArray:
+                                        num_ER : int = 500,
+                                        num_v : int = 1000
+                                        ) -> NDArray:
         """
         Interpolate the normalized recoil spectrum.
 
@@ -332,9 +342,13 @@ class RateCalculator:
         ER : NDArray
             Recoil-energy sample points grid in eV.
 
-        num : int, optional
+        num_ER : int, optional
             Number of recoil-energy samples used to
             construct the interpolation grid.
+
+        num_v : int, optional
+            Number of speed samples used in the velocity
+            integration.
 
         Returns
         -------
@@ -342,13 +356,18 @@ class RateCalculator:
             Interpolated differential recoil spectrum,
             normalized to one, evaluated on ``ER``.
         """
-        ER_grid = np.linspace(0., self.ER_integration_max, num=num)
-        f_grid = self.normalized_spectrum(ER=ER_grid)
+        ER_grid = np.linspace(0., self.ER_integration_max, num=num_ER)
+        f_grid = self.normalized_spectrum(ER=ER_grid, num_v=num_v)
 
         return np.interp(ER, ER_grid, f_grid, left=0.0, right=0.0)
 
-    def sample_recoil_energies(self, size=1,
-                               seed : int = None) -> NDArray:
+    def sample_recoil_energies(self,
+                               size : int = 1,
+                               seed : int | None = None,
+                               *,
+                               num_ER : int = 2000,
+                               num_v : int = 1000,
+                               ) -> NDArray:
         """
         Draw recoil-energy samples from the normalized spectrum.
 
@@ -361,6 +380,13 @@ class RateCalculator:
             Seed passed to ``numpy.random.default_rng``.
             If ``None``, NumPy chooses a
             non-deterministic seed.
+
+        num_ER : int, optional
+            Length of the recoil-energy grid.
+
+        num_v : int, optional
+            Length of the speed grid used in the velocity
+            integration.
 
         Returns
         -------
@@ -406,9 +432,9 @@ class RateCalculator:
         """
 
         rng = np.random.default_rng(seed=seed)
-        ER = np.linspace(0., self.ER_integration_max, 2000)
+        ER = np.linspace(0., self.ER_integration_max, num=num_ER)
 
-        surv = self.integrated_rate_above_energy(ER)
+        surv = self.integrated_rate_above_energy(ER, num_v=num_v)
         total = surv[0]
 
         if total <= 0:
@@ -417,20 +443,33 @@ class RateCalculator:
 
         surv /= total
         cdf = 1.0 - surv
+
+        if not np.all(np.isfinite(cdf)):
+            raise RuntimeError("Non-finite recoil-energy CDF.")
+
+        if np.any(np.diff(cdf) < 0):
+            raise RuntimeError("Recoil-energy CDF is not monotonic.")
+
         u = rng.random(size)
 
         return np.interp(u, cdf, ER)
     
 
-    def expected_counts(self, num=500) -> float:
+    def expected_counts(self,
+                        num_ER : int = 500,
+                        num_v : int = 1000) -> float:
         """
         Total expected signal counts.
 
         Parameters
         ----------
-        num : int, optional
+        num_ER : int, optional
             Number of recoil-energy samples used to
             construct the integration grid.
+
+        num_v : int, optional
+            Number of speed samples used in the velocity
+            integration.
 
         Returns
         -------
@@ -467,14 +506,18 @@ class RateCalculator:
         # through the detector-response model and may
         # interact with energy smearing.
 
-        ER = np.linspace(0., self.ER_integration_max, num=num)
-        integrated_counts = self.integrated_rate_above_energy(ER)
+        if not isinstance(num_ER, (int, np.integer)) or num_ER < 2:
+            raise ValueError("num_ER must be an integer >= 2.")
+
+        ER = np.linspace(0., self.ER_integration_max, num=num_ER)
+        integrated_counts = self.integrated_rate_above_energy(ER, num_v=num_v)
 
         return integrated_counts[0]
 
     def expected_cross_section_from_counts(self,
                                            counts: float,
-                                           num: int = 500) -> float:
+                                           num_ER: int = 500,
+                                           num_v: int = 1000) -> float:
         """
         Compute the WIMP-nucleon reference cross section required to
         produce a specified number of expected signal counts.
@@ -483,9 +526,12 @@ class RateCalculator:
         ----------
         counts : float
             Target number of expected signal events.
-        num : int, optional
+        num_ER : int, optional
             Number of recoil-energy samples used in the
             internal expected-counts calculation.
+        num_v : int, optional
+            Number of speed samples used in the velocity
+            integration.
 
         Returns
         -------
@@ -517,7 +563,7 @@ class RateCalculator:
         if counts == 0:
             return 0.0
 
-        reference_counts = self.expected_counts(num=num)
+        reference_counts = self.expected_counts(num_ER=num_ER, num_v=num_v)
 
         if reference_counts < 0:
             raise RuntimeError("Expected counts became negative.")

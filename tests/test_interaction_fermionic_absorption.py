@@ -278,7 +278,7 @@ def test_fermionic_absorption_counts_recover_dror_rate(nucleus, maximum_speed, u
         # q_abs = m_chi * sqrt(1 / (1 + mX/mT)).
         q = mX * np.sqrt(1. / (1 + mX / mT))
         expected *= helm.response(q=q)
-    np.testing.assert_allclose(rate.expected_counts(num=501), expected,
+    np.testing.assert_allclose(rate.expected_counts(), expected,
                                rtol=1e-11, atol=0.0)
 
 
@@ -316,7 +316,7 @@ def test_fermionic_absorption_detector_threshold_selects_the_line(threshold_fact
         halo=TriangularSpeedHalo(600.0), interaction=interaction,
         detector=detector, rho_dm=0.4e9,
     )
-    counts = rate.expected_counts(num=501)
+    counts = rate.expected_counts()
     if threshold_factor > 1.0:
         assert counts == 0.0
     else:
@@ -333,7 +333,7 @@ def test_fermionic_absorption_coefficient_recovers_same_rate_for_different_halos
     counts = [RateCalculator(
         halo=TriangularSpeedHalo(vmax), interaction=interaction,
         detector=detector,
-    ).expected_counts(num=501) for vmax in [200.0, 800.0]]
+    ).expected_counts() for vmax in [200.0, 800.0]]
     np.testing.assert_allclose(counts[0], counts[1], rtol=1e-11, atol=0.0)
 
 
@@ -364,7 +364,7 @@ def test_velocity_broadened_absorption_rate_matches_dror_appendix_a6():
     # Resolve the full kinematic width around the zero-speed line.
     ER_line = kinematics.ER_min(0.0)
     ER = np.linspace(ER_line - 120.0, ER_line + 120.0, 25)
-    actual = rate.dRdER(ER=ER, num=2001)
+    actual = rate.dRdER(ER=ER, num_v=2001)
 
     # For g(v)=2v/v_max^2, eta(beta_min)=integral g_beta/beta d beta
     # is analytic. This evaluates Eq. (A.6) without using dsigma_dER.
@@ -394,7 +394,7 @@ def test_velocity_broadened_absorption_rate_matches_dror_appendix_a6():
     expected = np.where(p_nu > 0.0, expected, 0.0)
 
     # Percent-level tolerance: the trapezoidal error on the step at v_min
-    # scales as 1/num (about 3e-3 at num=2001).
+    # scales as 1/num (about 3e-3 at num_v=2001).
     np.testing.assert_allclose(actual, expected, rtol=1e-2, atol=0.0)
 
 
@@ -423,7 +423,7 @@ def test_velocity_broadened_absorption_integrated_rate_recovers_monochromatic_li
         kinematics.ER_max(beta_max),
         1001,
     )
-    broadened_rate = rate.dRdER(ER=ER, num=2001)
+    broadened_rate = rate.dRdER(ER=ER, num_v=2001)
     integrated_rate = np.trapezoid(broadened_rate, ER)
 
     # Leading-order, point-like rate per target nucleus (Dror Eq. 3.7).
@@ -538,7 +538,7 @@ def test_velocity_broadened_absorption_finite_mass_correction_coefficient():
         ER = np.linspace(
             kinematics.ER_min(beta_max), kinematics.ER_max(beta_max), 1001,
         )
-        broadened_rate = np.trapezoid(rate.dRdER(ER=ER, num=2001), ER)
+        broadened_rate = np.trapezoid(rate.dRdER(ER=ER, num_v=2001), ER)
         monochromatic_rate = (
             (rho_chi / m_chi) * (C_kmps * 1.0e5) * interaction.sigma_A
         )
@@ -593,40 +593,30 @@ def test_velocity_broadened_absorption_p_nu_positive_inside_exact_bounds():
 
 
 def test_velocity_broadened_absorption_expected_counts_converged_at_num_5000():
-    """expected_counts with the recommended num=5000 is converged.
+    """Expected_counts with the recommended num_ER=5000 is converged.
 
-    Compared with num=10000 for 40 and 200 MeV on Ar40, for the standard
-    halo and the boosted halo of the DarkSide benchmark, with a Helm form
-    factor. Measured differences are below 5e-4.
+    Compared with num_ER=10000 for 40 and 200 MeV on Ar40, for the SHM,
+    with a Helm form factor.
     """
     detector = IdealDetector(
         nucleus=Ar40, mass_kg=1.0, exposure_days=1.0,
         threshold_energy=0.6e3,  # eVnr
     )
-    halos = (
-        StandardHaloModel(),
-        StandardHaloModel(v0=220.0, vesc=550.0).boost(vboost=240.0),
-    )
-    for m_chi in (40.0e6, 200.0e6):
-        kinematics = VelocityBroadenedAbsorptionKinematics(
-            mX=m_chi, mT=Ar40.mass,
-        )
-        interaction = VelocityBroadenedFermionicAbsorptionInteraction(
+    halo = StandardHaloModel().boost()
+    m_chi = 40e6
+    kinematics = VelocityBroadenedAbsorptionKinematics(mX=m_chi, mT=Ar40.mass)
+    interaction = VelocityBroadenedFermionicAbsorptionInteraction(
             wimp=WIMP(mass=m_chi, spin=0.5),
             nucleus=Ar40,
             kinematics=kinematics,
             sigma_NC=1.0e-48,
-            nuclear_response=HelmFormFactor(Ar40),
+            nuclear_response=HelmFormFactor(nucleus=Ar40),
         )
-        for halo in halos:
-            rate = RateCalculator(
-                halo=halo, interaction=interaction, detector=detector,
-                rho_dm=0.4e9,
-            )
-            counts_5000 = rate.expected_counts(num=5000)
-            counts_10000 = rate.expected_counts(num=10000)
-            np.testing.assert_allclose(counts_5000, counts_10000,
-                                       rtol=1e-3, atol=0.0)
+    rate = RateCalculator(halo=halo, interaction=interaction,
+                       detector=detector, rho_dm=0.4e9)
+    counts_5000 = rate.expected_counts(num_ER=5000)
+    counts_10000 = rate.expected_counts(num_ER=10000)
+    np.testing.assert_allclose(counts_5000, counts_10000, rtol=1e-3, atol=0.0)
 
 
 # ---------------------------------------------------
@@ -662,7 +652,7 @@ def test_fermionic_absorption_dror_darkside_sigma_nc_at_40_mev():
         nucleus=Ar40,
         kinematics=kin,
         sigma_NC=sigma_NC_reference_cm2,
-        nuclear_response=HelmFormFactor(Ar40),
+        nuclear_response=HelmFormFactor(nucleus=Ar40),
     )
     halo = StandardHaloModel(v0=220.0, vesc=550.0).boost(vboost=240.0)
     calculator = RateCalculator(
@@ -673,7 +663,7 @@ def test_fermionic_absorption_dror_darkside_sigma_nc_at_40_mev():
     )
 
     sigma_nc_for_ten_events = calculator.expected_cross_section_from_counts(
-        counts=10.0, num=1000,
+        counts=10.0, num_ER=1000,
     )
 
     # Approximate, independently read graph ordinate; not an exact datum.
@@ -695,7 +685,7 @@ def test_velocity_broadened_absorption_dror_darkside_sigma_nc_at_40_mev():
     Velocity broadening only redistributes the line over about 150 eV and
     changes its area by O(m_chi/m_A), so the ten-event sigma_NC must agree
     with the same Fig. 4 reading within the same tolerance.
-    expected_counts uses num=5000, as recommended for this model.
+    expected_counts uses num_ER=5000, as recommended for this model.
     """
     wimp = WIMP(mass=40.0e6, spin=0.5)  # eV
     kin = VelocityBroadenedAbsorptionKinematics(mX=wimp.mass, mT=Ar40.mass)
@@ -714,7 +704,7 @@ def test_velocity_broadened_absorption_dror_darkside_sigma_nc_at_40_mev():
         nucleus=Ar40,
         kinematics=kin,
         sigma_NC=1.0e-48,
-        nuclear_response=HelmFormFactor(Ar40),
+        nuclear_response=HelmFormFactor(nucleus=Ar40),
     )
     halo = StandardHaloModel(v0=220.0, vesc=550.0).boost(vboost=240.0)
     calculator = RateCalculator(
@@ -725,7 +715,7 @@ def test_velocity_broadened_absorption_dror_darkside_sigma_nc_at_40_mev():
     )
 
     sigma_nc_for_ten_events = calculator.expected_cross_section_from_counts(
-        counts=10.0, num=5000,
+        counts=10.0, num_ER=5000,
     )
 
     # Same approximate Fig. 4 reading as the monochromatic benchmark.

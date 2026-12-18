@@ -60,11 +60,19 @@ def test_rate_input_different_nuclei():
                               detector=detector)
 
 def test_rate_ERmax_is_scalar():
-    rate = _initialize_default_si_elastic_rate(Ar40)
+    rate = _initialize_default_si_elastic_rate(target=Ar40)
     assert np.isscalar(rate.ER_max)
 
-def test_rate_dRdE():
+@pytest.mark.parametrize("num_v", [1, 2.5])
+def test_rate_dRdE_invalid_num_v_raises(num_v):
     ratecalc = _initialize_default_si_elastic_rate(Ar40)
+    ER_max = ratecalc.ER_max
+    ER = np.linspace(0., ER_max, 100)
+    with pytest.raises(ValueError, match="num_v must be an integer >= 2"):
+        ratecalc.dRdER(ER=ER, num_v=num_v)
+
+def test_rate_dRdE():
+    ratecalc = _initialize_default_si_elastic_rate(target=Ar40)
     ER_max = ratecalc.ER_max
     ER = np.linspace(0, ER_max, 100)
     dRdE = ratecalc.dRdER(ER=ER) 
@@ -73,14 +81,14 @@ def test_rate_dRdE():
     assert np.all(dRdE >= 0)
 
 def test_rate_dRdE_above_ERmax():
-    ratecalc = _initialize_default_si_elastic_rate(Xe131)
+    ratecalc = _initialize_default_si_elastic_rate(target=Xe131)
     ERmax = ratecalc.ER_max
     ER = np.array([1.2 * ERmax, 2.0 * ERmax])
 
     assert np.all(ratecalc.dRdER(ER=ER) == 0)
 
 def test_rate_dRdE_Emax_suppression():
-    ratecalc = _initialize_default_si_elastic_rate(Ar40)
+    ratecalc = _initialize_default_si_elastic_rate(target=Ar40)
     ERmax = ratecalc.ER_max
     ER = np.array([0.9 * ERmax, 1.1 * ERmax])
     dRdER = ratecalc.dRdER(ER=ER)
@@ -110,7 +118,7 @@ def test_rate_dRdE_empty_speed_integration():
     expected = np.zeros_like(ER)
 
     with pytest.warns(RuntimeWarning, match="Empty speed"):
-        dsigma = rc.dRdER(ER)
+        dsigma = rc.dRdER(ER=ER)
 
     assert np.array_equiv(dsigma, expected)
 
@@ -144,7 +152,7 @@ def test_rate_sigma_linearity():
     r3 = _initialize_default_si_elastic_rate(target, sigma_p=3)
 
     ER = np.linspace(1, 1e5, 100)
-    ratio = r2.dRdER(ER) / r3.dRdER(ER) 
+    ratio = r2.dRdER(ER=ER) / r3.dRdER(ER=ER)
 
     assert np.allclose(ratio , 2./3, rtol=1e-6)
 
@@ -152,7 +160,7 @@ def test_rate_integrated_shape():
     ratecalc = _initialize_default_si_elastic_rate(Xe131)
 
     ER = np.linspace(1, 1e5, 100)
-    intrate = ratecalc.integrated_rate_above_energy(ER)
+    intrate = ratecalc.integrated_rate_above_energy(ER=ER)
 
     assert intrate.shape == ER.shape
     assert len(intrate) == len(ER)
@@ -176,7 +184,7 @@ def test_rate_detector_mass_linearity():
                               detector=det_500)
 
     ER = np.linspace(1, 1e5, 10)
-    ratio =  rate_500.dRdER(ER) / rate_10.dRdER(ER)
+    ratio =  rate_500.dRdER(ER=ER) / rate_10.dRdER(ER=ER)
 
     assert np.allclose(ratio, 50)
 
@@ -199,12 +207,12 @@ def test_rate_detector_exposure_linearity():
                                 detector=det_1year)
 
     ER = np.linspace(1, 1e5, 10)
-    ratio =  rate_1year.dRdER(ER) / rate_1day.dRdER(ER)
+    ratio =  rate_1year.dRdER(ER=ER) / rate_1day.dRdER(ER=ER)
 
     assert np.allclose(ratio, 365)
 
 def test_rate_integrated_above_energy_no_increasing_raise():
-    rc = _initialize_default_si_elastic_rate(target= Ar40,
+    rc = _initialize_default_si_elastic_rate(target=Ar40,
                                              detector=None)
 
     ER_decreasing = [0., -1.e-3, -2.e-3]
@@ -217,11 +225,22 @@ def test_rate_integrated_above_energy_no_increasing_raise():
 
 def test_rate_expected_count_no_detector():
 
-    rc = _initialize_default_si_elastic_rate(target= Ar40,
+    rc = _initialize_default_si_elastic_rate(target=Ar40,
                                              detector=None)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="detector"):
         rc.expected_counts()
+
+@pytest.mark.parametrize("num_ER", [1, 2.5])
+def test_rate_expected_count_invalid_num_ER_raises(num_ER):
+
+    detector = IdealDetector(nucleus=Ar40,
+                             mass_kg=1e3)
+    ratecalc = _initialize_default_si_elastic_rate(target=Ar40,
+                                                   detector=detector)
+
+    with pytest.raises(ValueError, match="num_ER must be an integer >= 2"):
+        ratecalc.expected_counts(num_ER=num_ER)
 
 def test_rate_expected_count_nonnegative():
 
@@ -429,7 +448,7 @@ def test_rate_interpolate_normalized_spectrum_grid_values():
     ER = np.linspace(0., rc.ER_integration_max, grid_size)
 
     f = rc.normalized_spectrum(ER=ER)
-    fp = rc.interpolate_normalized_spectrum(ER=ER, num=grid_size)
+    fp = rc.interpolate_normalized_spectrum(ER=ER, num_ER=grid_size)
 
     assert len(f) == len(fp)
     assert np.allclose(f, fp, atol=1e-6)
